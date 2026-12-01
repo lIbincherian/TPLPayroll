@@ -2,6 +2,8 @@ import { randomUUID } from 'crypto'
 import type { PayrollAdjustment, Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import { TRANSACTION_TIMEOUT_MS } from '@/features/attendance-sync/lib/constants'
+import { lockWeekRow } from '@/features/attendance-sync/services/week-lock.service'
+import { getCompletedPayrollWeek, toUtcDate } from '@/features/attendance-sync/lib/week'
 import { lockAdjustmentRows } from '@/features/payroll-adjustments/services/adjustment-lock.service'
 import {
   CreateAdjustmentSchema,
@@ -127,6 +129,30 @@ export async function createAdjustment(input: CreateAdjustmentInput) {
   }
 }
 
+// ─── Missing instalments ──────────────────────────────────────────────────────
+
+/**
+ * The ids of these adjustments that are ACTIVE and recurring but have no instalment for the payroll week being
+ * run or a later one, so they are behind or stuck. The week being run is the last completed one: payroll for a
+ * week is run after it ends, so an instalment waiting in it is on time.
+ */
+async function findMissingInstalments(
+  adjustments: Array<{ id: string; status: string; recurrenceType: string }>,
+): Promise<Set<string>> {
+  const ids = adjustments.filter((a) => a.status === 'ACTIVE' && a.recurrenceType === 'RECURRING').map((a) => a.id)
+  if (ids.length === 0) return new Set()
+  const scheduled = await prisma.payrollAdjustmentApplication.findMany({
+    where: {
+      payrollAdjustmentId: { in: ids },
+      payrollWeekStartDate: { gte: toUtcDate(getCompletedPayrollWeek(new Date()).start) },
+      approvalStatus: { in: ['PENDING', 'APPROVED'] },
+    },
+    select: { payrollAdjustmentId: true },
+  })
+  const covered = new Set(scheduled.map((a) => a.payrollAdjustmentId))
+  return new Set(ids.filter((id) => !covered.has(id)))
+}
+
 // ─── getAdjustmentList ────────────────────────────────────────────────────────
 
 export async function getAdjustmentList(options: AdjustmentListOptions): Promise<PaginatedAdjustmentList> {
@@ -148,6 +174,8 @@ export async function getAdjustmentList(options: AdjustmentListOptions): Promise
     }),
   ])
 
+  const missing = await findMissingInstalments(rows)
+
   const adjustments: AdjustmentListItem[] = rows.map((row) => ({
     id: row.id,
     employeeId: row.employeeId,
@@ -162,6 +190,7 @@ export async function getAdjustmentList(options: AdjustmentListOptions): Promise
     startPayrollWeekStartDate: row.startPayrollWeekStartDate,
     startPayrollWeekEndDate: row.startPayrollWeekEndDate,
     createdAt: row.createdAt,
+    missingInstalment: missing.has(row.id),
   }))
 
   return { adjustments, totalCount, page, limit }
@@ -218,6 +247,7 @@ export async function getAdjustmentDetail(id: string): Promise<AdjustmentDetailR
     recurrenceEndType: adj.recurrenceEndType as AdjustmentDetailRecord['recurrenceEndType'],
     skippedCarryForwardCount: adj.skippedCarryForwardCount,
     createdAt: adj.createdAt,
+    missingInstalment: (await findMissingInstalments([adj])).has(adj.id),
     applications,
   }
 }
@@ -236,6 +266,29 @@ export function amountToApply(adj: PayrollAdjustment): number {
     return Math.min(amount, Number(adj.remainingBalance))
   }
   return amount
+}
+
+/** A PENDING instalment for the week after `app`'s, unless that week already has one. */
+async function scheduleNextInstalment(
+  db: AdjustmentDb,
+  app: { payrollWeekStartDate: Date; payrollWeekEndDate: Date; employeeId: string },
+  adj: PayrollAdjustment,
+): Promise<void> {
+  const nextWeekStart = addDays(app.payrollWeekStartDate, 7)
+  const existing = await db.payrollAdjustmentApplication.findFirst({
+    where: { payrollAdjustmentId: adj.id, payrollWeekStartDate: nextWeekStart, approvalStatus: 'PENDING' },
+  })
+  if (existing) return
+  await db.payrollAdjustmentApplication.create({
+    data: {
+      payrollAdjustmentId: adj.id,
+      employeeId: app.employeeId,
+      payrollWeekStartDate: nextWeekStart,
+      payrollWeekEndDate: addDays(app.payrollWeekEndDate, 7),
+      appliedAmount: Number(adj.amount),
+      approvalStatus: 'PENDING',
+    },
+  })
 }
 
 /**
@@ -275,6 +328,7 @@ export async function applyApprovalToAdjustment(
         ...(adjustmentCompleted ? { status: 'COMPLETED' } : {}),
       },
     })
+    if ((newRemainingBalance ?? 0) > 0) await scheduleNextInstalment(db, app, adj)
   }
 
   // ── FIXED_WEEKS: count approved applications; schedule next or complete ───
@@ -299,30 +353,7 @@ export async function applyApprovalToAdjustment(
       })
     } else {
       // Schedule the next instalment for the following payroll week
-      const nextWeekStart = addDays(app.payrollWeekStartDate, 7)
-      const nextWeekEnd = addDays(app.payrollWeekEndDate, 7)
-
-      // Guard: only create if no PENDING application already exists for this week
-      const existingNextPending = await db.payrollAdjustmentApplication.findFirst({
-        where: {
-          payrollAdjustmentId: adj.id,
-          payrollWeekStartDate: nextWeekStart,
-          approvalStatus: 'PENDING',
-        },
-      })
-
-      if (!existingNextPending) {
-        await db.payrollAdjustmentApplication.create({
-          data: {
-            payrollAdjustmentId: adj.id,
-            employeeId: app.employeeId,
-            payrollWeekStartDate: nextWeekStart,
-            payrollWeekEndDate: nextWeekEnd,
-            appliedAmount: Number(adj.amount), // per-week instalment
-            approvalStatus: 'PENDING',
-          },
-        })
-      }
+      await scheduleNextInstalment(db, app, adj)
 
       if (newRemainingBalance !== null) {
         await db.payrollAdjustment.update({
@@ -346,30 +377,7 @@ export async function applyApprovalToAdjustment(
       })
     } else {
       // Schedule the next instalment
-      const nextWeekStart = addDays(app.payrollWeekStartDate, 7)
-      const nextWeekEnd = addDays(app.payrollWeekEndDate, 7)
-
-      // Guard: only create if no PENDING application already exists for this week
-      const existingNextPending = await db.payrollAdjustmentApplication.findFirst({
-        where: {
-          payrollAdjustmentId: adj.id,
-          payrollWeekStartDate: nextWeekStart,
-          approvalStatus: 'PENDING',
-        },
-      })
-
-      if (!existingNextPending) {
-        await db.payrollAdjustmentApplication.create({
-          data: {
-            payrollAdjustmentId: adj.id,
-            employeeId: app.employeeId,
-            payrollWeekStartDate: nextWeekStart,
-            payrollWeekEndDate: nextWeekEnd,
-            appliedAmount: Number(adj.amount),
-            approvalStatus: 'PENDING',
-          },
-        })
-      }
+      await scheduleNextInstalment(db, app, adj)
     }
   }
 
@@ -509,8 +517,11 @@ const CORRECTION_OPEN_MESSAGE = 'A payroll correction is open for this week. Fin
  * skip, edit or cancel in the meantime would move the same balance for a row the correction settles again.
  * Throws CORRECTION_IN_PROGRESS when an IN_PROGRESS correction session exists for a run of this week.
  */
-async function assertWeekNotUnderCorrection(weekStart: Date): Promise<void> {
-  const open = await prisma.payrollCorrectionSession.findFirst({
+async function assertWeekNotUnderCorrection(
+  weekStart: Date,
+  db: Pick<Prisma.TransactionClient, 'payrollCorrectionSession'> = prisma,
+): Promise<void> {
+  const open = await db.payrollCorrectionSession.findFirst({
     where: { status: 'IN_PROGRESS', payrollRun: { payrollWeekStartDate: weekStart } },
     select: { id: true },
   })
@@ -555,21 +566,94 @@ async function loadApplicationFor(db: AdjustmentDb, applicationId: string, allow
   return app
 }
 
+/** A PENDING row of a completed or cancelled adjustment is a leftover: applying it would deduct twice. */
+function assertPendingIsLive(app: { approvalStatus: string; payrollAdjustment: { status: string } }): void {
+  if (app.approvalStatus !== 'PENDING' || app.payrollAdjustment.status === 'ACTIVE') return
+  throw new AdjustmentServiceError(
+    'ADJUSTMENT_NOT_APPLICABLE',
+    `This adjustment is already ${app.payrollAdjustment.status.toLowerCase()}.`,
+  )
+}
+
+const OVERDUE_NOT_MOVABLE_MESSAGE = 'This overdue adjustment can no longer be dealt with in this week. Reload the review.'
+
+/**
+ * Locks the week an overdue instalment is being dealt with in (after its own week's row: weeks in date order) and
+ * checks that the week can still take it: approved attendance that includes the employee, and no payroll run yet.
+ * An instalment moved into a week that is already run would leave the balance without being paid.
+ */
+async function lockReviewWeek(
+  tx: Prisma.TransactionClient,
+  found: { employeeId: string; payrollWeekStartDate: Date },
+  reviewWeekStart: Date,
+): Promise<void> {
+  await lockWeekRow(tx, { weekStart: found.payrollWeekStartDate })
+  const week = await lockWeekRow(tx, { weekStart: reviewWeekStart })
+  await assertWeekNotUnderCorrection(found.payrollWeekStartDate, tx)
+
+  const [run, attendance] = await Promise.all([
+    tx.payrollRun.findFirst({
+      where: { payrollWeekStartDate: reviewWeekStart, status: { in: ['APPROVED', 'REVISED'] } },
+      select: { id: true },
+    }),
+    week && week.status === 'APPROVED'
+      ? tx.attendanceRecord.findFirst({
+          where: { attendanceUploadId: week.id, employeeId: found.employeeId },
+          select: { id: true },
+        })
+      : null,
+  ])
+  if (run || !attendance) throw new AdjustmentServiceError('ADJUSTMENT_NOT_APPLICABLE', OVERDUE_NOT_MOVABLE_MESSAGE)
+}
+
+/**
+ * Moves an overdue PENDING instalment to the week being run, so it is paid, scheduled on from and corrected there.
+ * Call it under the adjustment's row lock, with the row read after it. An adjustment has at most one instalment
+ * per week, so a week that has one already (whatever was decided for it) refuses a second.
+ */
+async function moveOverdueToWeek<
+  T extends {
+    id: string
+    payrollAdjustmentId: string
+    payrollWeekStartDate: Date
+    payrollWeekEndDate: Date
+    approvalStatus: string
+  },
+>(db: AdjustmentDb, app: T, reviewWeekStart: Date): Promise<T> {
+  if (app.payrollWeekStartDate.getTime() === reviewWeekStart.getTime()) return app
+  const taken = await db.payrollAdjustmentApplication.findFirst({
+    where: { payrollAdjustmentId: app.payrollAdjustmentId, payrollWeekStartDate: reviewWeekStart },
+    select: { id: true },
+  })
+  if (taken || app.approvalStatus !== 'PENDING' || app.payrollWeekStartDate > reviewWeekStart) {
+    throw new AdjustmentServiceError('ADJUSTMENT_NOT_APPLICABLE', OVERDUE_NOT_MOVABLE_MESSAGE)
+  }
+  const week = { payrollWeekStartDate: reviewWeekStart, payrollWeekEndDate: addDays(reviewWeekStart, 6) }
+  await db.payrollAdjustmentApplication.update({ where: { id: app.id }, data: week })
+  return { ...app, ...week }
+}
+
 /**
  * Approve an application. The balance is read, changed and written back under the adjustment's row lock,
  * inside one transaction: the balance is shared by every week the adjustment has applications in, so a
  * read-modify-write outside a lock lets a concurrent approval or skip (of another week), or a correction's
  * settlement, be overwritten. The application is read again after the lock, so a second approval of the same
  * application finds it approved and is refused instead of deducting twice.
+ *
+ * `reviewWeekStart` is the week being run. An overdue instalment (of an earlier week that was never run) is moved
+ * to it first, in the same transaction. Without it the application is approved in its own week.
  */
-export async function approveAdjustmentApplication(applicationId: string) {
+export async function approveAdjustmentApplication(applicationId: string, reviewWeekStart?: Date) {
   const found = await loadApplicationFor(prisma, applicationId, ['PENDING', 'SKIPPED'])
   await assertWeekNotUnderCorrection(found.payrollWeekStartDate)
 
   return prisma.$transaction(
     async (tx) => {
+      if (reviewWeekStart) await lockReviewWeek(tx, found, reviewWeekStart)
       await lockAdjustmentRows(tx, [found.payrollAdjustmentId])
-      const app = await loadApplicationFor(tx, applicationId, ['PENDING', 'SKIPPED'])
+      const loaded = await loadApplicationFor(tx, applicationId, ['PENDING', 'SKIPPED'])
+      assertPendingIsLive(loaded)
+      const app = reviewWeekStart ? await moveOverdueToWeek(tx, loaded, reviewWeekStart) : loaded
 
       const adj = app.payrollAdjustment
       // Cap the applied amount at whatever balance remains
@@ -614,15 +698,23 @@ export async function approveAdjustmentApplication(applicationId: string) {
  * Like the approval it reads the balance under the adjustment's row lock: in its own transaction with the
  * default client, in the caller's with a transaction client (which already holds the week's row; the
  * adjustment rows come after it).
+ *
+ * `reviewWeekStart` moves an overdue instalment to the week being run first, as in the approval.
  */
-export async function skipAdjustmentApplication(applicationId: string, db: LockableAdjustmentDb = prisma) {
+export async function skipAdjustmentApplication(
+  applicationId: string,
+  db: LockableAdjustmentDb = prisma,
+  reviewWeekStart?: Date,
+) {
   const found = await loadApplicationFor(db, applicationId, ['PENDING', 'APPROVED'])
   // approvePayroll passes its transaction, for a week that has no run yet and so cannot have a correction.
   if (db === prisma) await assertWeekNotUnderCorrection(found.payrollWeekStartDate)
 
   const skipUnderLock = async (client: LockableAdjustmentDb) => {
     await lockAdjustmentRows(client, [found.payrollAdjustmentId])
-    const app = await loadApplicationFor(client, applicationId, ['PENDING', 'APPROVED'])
+    const loaded = await loadApplicationFor(client, applicationId, ['PENDING', 'APPROVED'])
+    assertPendingIsLive(loaded)
+    const app = reviewWeekStart ? await moveOverdueToWeek(client, loaded, reviewWeekStart) : loaded
 
     const updated = await carryApplicationForward(client, app, app.payrollAdjustment, {
       undoApproval: app.approvalStatus === 'APPROVED',
@@ -637,7 +729,88 @@ export async function skipAdjustmentApplication(applicationId: string, db: Locka
   }
 
   if (db !== prisma) return skipUnderLock(db)
-  return prisma.$transaction((tx) => skipUnderLock(tx), { timeout: TRANSACTION_TIMEOUT_MS })
+  return prisma.$transaction(
+    async (tx) => {
+      if (reviewWeekStart) await lockReviewWeek(tx, found, reviewWeekStart)
+      return skipUnderLock(tx)
+    },
+    { timeout: TRANSACTION_TIMEOUT_MS },
+  )
+}
+
+// ─── Overdue instalments ──────────────────────────────────────────────────────
+
+/**
+ * Of PENDING rows up to a week, the one due per adjustment: the week's own, else the earliest overdue one. Missed
+ * weeks push the schedule out and never add up, so the others wait for later weeks, and an adjustment that already
+ * had its instalment decided in this week (`handled`) has nothing more due in it.
+ */
+function pickDue<T extends { payrollAdjustmentId: string; payrollWeekStartDate: Date }>(
+  rows: T[],
+  weekStart: Date,
+  handled: ReadonlySet<string>,
+): T[] {
+  const isCurrent = (row: T) => row.payrollWeekStartDate.getTime() === weekStart.getTime()
+  const due = new Map<string, T>()
+  for (const row of rows) {
+    if (!isCurrent(row) && handled.has(row.payrollAdjustmentId)) continue
+    const best = due.get(row.payrollAdjustmentId)
+    if (
+      !best ||
+      (!isCurrent(best) && (isCurrent(row) || row.payrollWeekStartDate < best.payrollWeekStartDate))
+    ) {
+      due.set(row.payrollAdjustmentId, row)
+    }
+  }
+  return [...due.values()]
+}
+
+/** The adjustments of these rows that have any application in the week. */
+async function adjustmentsInWeek(
+  db: AdjustmentDb,
+  rows: Array<{ payrollAdjustmentId: string; payrollWeekStartDate: Date }>,
+  weekStart: Date,
+): Promise<Set<string>> {
+  const ids = rows
+    .filter((row) => row.payrollWeekStartDate.getTime() < weekStart.getTime())
+    .map((row) => row.payrollAdjustmentId)
+  if (ids.length === 0) return new Set()
+  const inWeek = await db.payrollAdjustmentApplication.findMany({
+    where: { payrollAdjustmentId: { in: ids }, payrollWeekStartDate: weekStart },
+    select: { payrollAdjustmentId: true },
+  })
+  return new Set(inWeek.map((row) => row.payrollAdjustmentId))
+}
+
+/**
+ * The overdue instalments of employees the payroll leaves out, one per ACTIVE adjustment, for approvePayroll to
+ * carry forward. A week under correction keeps its rows: they are the correction's.
+ */
+export async function findOverdueOfLeftOut(
+  db: AdjustmentDb & Pick<Prisma.TransactionClient, 'payrollCorrectionSession'>,
+  weekStart: Date,
+  includedEmployeeIds: string[],
+): Promise<Array<{ id: string; payrollAdjustmentId: string }>> {
+  const rows = await db.payrollAdjustmentApplication.findMany({
+    where: {
+      payrollWeekStartDate: { lt: weekStart },
+      approvalStatus: 'PENDING',
+      employeeId: { notIn: includedEmployeeIds },
+      payrollAdjustment: { status: 'ACTIVE' },
+    },
+    select: { id: true, payrollAdjustmentId: true, payrollWeekStartDate: true },
+  })
+  if (rows.length === 0) return []
+  const open = await db.payrollCorrectionSession.findMany({
+    where: {
+      status: 'IN_PROGRESS',
+      payrollRun: { payrollWeekStartDate: { in: rows.map((row) => row.payrollWeekStartDate) } },
+    },
+    include: { payrollRun: { select: { payrollWeekStartDate: true } } },
+  })
+  const underCorrection = new Set(open.map((session) => session.payrollRun.payrollWeekStartDate.getTime()))
+  const free = rows.filter((row) => !underCorrection.has(row.payrollWeekStartDate.getTime()))
+  return pickDue(free, weekStart, await adjustmentsInWeek(db, free, weekStart))
 }
 
 // ─── getAdjustmentsForWeekReview (used by F06) ────────────────────────────────
@@ -647,9 +820,9 @@ export async function getAdjustmentsForWeekReview(
 ): Promise<WeeklyReviewItem[]> {
   const rows = await prisma.payrollAdjustmentApplication.findMany({
     where: {
-      payrollWeekStartDate: weekStartDate,
+      payrollWeekStartDate: { lte: weekStartDate },
       approvalStatus: 'PENDING',
-      payrollAdjustment: { status: { not: 'CANCELLED' } },
+      payrollAdjustment: { status: 'ACTIVE' },
     },
     include: {
       payrollAdjustment: true,
@@ -657,15 +830,9 @@ export async function getAdjustmentsForWeekReview(
     },
   })
 
-  // Defense-in-depth: deduplicate so only one PENDING per adjustment is shown
-  const seen = new Set<string>()
-  const deduped = rows.filter((row) => {
-    if (seen.has(row.payrollAdjustmentId)) return false
-    seen.add(row.payrollAdjustmentId)
-    return true
-  })
+  const due = pickDue(rows, weekStartDate, await adjustmentsInWeek(prisma, rows, weekStartDate))
 
-  return deduped.map((row) => {
+  return due.map((row) => {
     const adjAmount = Number(row.payrollAdjustment.amount)
     const remaining =
       row.payrollAdjustment.recurrenceEndType === 'TOTAL_BALANCE' &&
@@ -688,6 +855,7 @@ export async function getAdjustmentsForWeekReview(
       approvalStatus: row.approvalStatus as WeeklyReviewItem['approvalStatus'],
       payrollWeekStartDate: row.payrollWeekStartDate,
       payrollWeekEndDate: row.payrollWeekEndDate,
+      isOverdue: row.payrollWeekStartDate.getTime() < weekStartDate.getTime(),
     }
   })
 }

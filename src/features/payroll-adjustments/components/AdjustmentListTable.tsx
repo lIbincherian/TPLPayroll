@@ -276,6 +276,9 @@ export function AdjustmentListTable() {
                   </td>
                   <td className="px-4 py-3">
                     <StatusDot status={adj.status} />
+                    {adj.missingInstalment && (
+                      <p className="mt-0.5 text-xs text-amber-700">No upcoming instalment</p>
+                    )}
                   </td>
                 </tr>
               ))

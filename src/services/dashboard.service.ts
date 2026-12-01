@@ -52,12 +52,13 @@ export async function countAttendanceWeeksAwaitingReview(): Promise<number> {
 
 /**
  * Returns the count of PayrollAdjustmentApplication records with
- * approvalStatus = 'PENDING'.
+ * approvalStatus = 'PENDING' whose adjustment is still ACTIVE.
  */
 export async function countPendingAdjustmentApprovals(): Promise<number> {
   return prisma.payrollAdjustmentApplication.count({
     where: {
       approvalStatus: 'PENDING',
+      payrollAdjustment: { status: 'ACTIVE' },
     },
   })
 }

@@ -82,9 +82,10 @@ export async function getAdjustmentDetailAction(
 
 export async function approveAdjustmentApplicationAction(
   applicationId: string,
+  reviewWeekStart?: Date,
 ): Promise<ActionResult<AdjustmentApplicationRecord>> {
   try {
-    const result = await approveAdjustmentApplication(applicationId)
+    const result = await approveAdjustmentApplication(applicationId, reviewWeekStart)
     return ok(result as unknown as AdjustmentApplicationRecord)
   } catch (e) {
     return handleError(e)
@@ -95,9 +96,10 @@ export async function approveAdjustmentApplicationAction(
 
 export async function skipAdjustmentApplicationAction(
   applicationId: string,
+  reviewWeekStart?: Date,
 ): Promise<ActionResult<AdjustmentApplicationRecord>> {
   try {
-    const result = await skipAdjustmentApplication(applicationId)
+    const result = await skipAdjustmentApplication(applicationId, undefined, reviewWeekStart)
     return ok(result as unknown as AdjustmentApplicationRecord)
   } catch (e) {
     return handleError(e)
