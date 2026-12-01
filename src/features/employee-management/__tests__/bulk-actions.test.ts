@@ -4,6 +4,7 @@ import type { Employee, EmployeeWageHistory, AuditLog } from '@prisma/client'
 // ─── Mock Prisma ─────────────────────────────────────────────────────────────
 vi.mock('@/lib/prisma', () => ({
   default: {
+    payrollRun: { findFirst: vi.fn(async () => null as unknown) },
     employee: {
       findUnique: vi.fn(),
       findMany: vi.fn(),
@@ -333,6 +334,23 @@ describe('bulkUpdateHourlyRate', () => {
     expect(capturedWageUpdates).toHaveLength(3)
   })
 
+  it('refuses a date in an approved week, for every employee it would change (#57)', async () => {
+    vi.mocked(prisma.employee.findUnique).mockResolvedValue(makeEmployee({ id: 'uuid-1' }))
+    vi.mocked(prisma.employeeWageHistory.findMany).mockResolvedValue([makeWageHistory({ employeeId: 'uuid-1' })])
+    vi.mocked(prisma.payrollRun.findFirst).mockResolvedValueOnce({ payrollWeekStartDate: new Date('2026-04-02T00:00:00Z') } as never)
+    const { capturedWageCreates } = setupTransactionMock()
+
+    const result = await bulkUpdateHourlyRate({
+      ids: ['uuid-1'],
+      newDailyWage: 800,
+      effectiveFrom: new Date('2026-04-08T00:00:00Z'),
+    })
+
+    expect(result).toMatchObject({ succeeded: 0, failed: 1 })
+    expect(result.errors[0].error).toMatch(/payroll correction/)
+    expect(capturedWageCreates).toHaveLength(0)
+  })
+
   it('skips employees already at the new daily wage', async () => {
     const employees = [
       makeEmployee({ id: 'uuid-1' }),
@@ -450,7 +468,7 @@ describe('bulkUpdateHourlyRate', () => {
     expect(capturedWageCreates).toHaveLength(1)
     expect(capturedWageCreates[0].data.effectiveFrom).toEqual(customDate)
     expect(capturedWageUpdates).toHaveLength(1)
-    expect(capturedWageUpdates[0].data.effectiveTo).toEqual(customDate)
+    expect(capturedWageUpdates[0].data.effectiveTo).toEqual(new Date('2026-06-30'))
   })
 
   it('rejects a zero daily wage', async () => {

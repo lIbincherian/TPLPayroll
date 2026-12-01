@@ -79,7 +79,7 @@ describe('EmployeeForm — daily wage', () => {
   })
 
   it('on edit, keeps showing the stored rate until the daily wage changes', () => {
-    render(<EmployeeForm mode="edit" employee={existingEmployee} currentSalary={2500} currentHourlyRate={62.5} />)
+    render(<EmployeeForm mode="edit" defaultWageEffectiveFrom="2026-11-26" employee={existingEmployee} currentSalary={2500} currentHourlyRate={62.5} />)
 
     expect(screen.getByTestId('computed-hourly-rate')).toHaveTextContent('₹62.50')
     expect(screen.getByTestId('hourly-rate-hint')).toHaveTextContent('Current rate')
@@ -174,7 +174,7 @@ describe('EmployeeForm — edit from the employee check', () => {
   const editContext: EmployeeReturnContext = { returnTo: RETURN_TO, backLabel: 'Return to employee check' }
 
   it('shows the back link to the employee check and no Employee ID hint', () => {
-    render(<EmployeeForm mode="edit" employee={existingEmployee} currentSalary={15000} returnContext={editContext} />)
+    render(<EmployeeForm mode="edit" defaultWageEffectiveFrom="2026-11-26" employee={existingEmployee} currentSalary={15000} returnContext={editContext} />)
 
     expect(screen.getByRole('button', { name: /return to employee check/i })).toBeInTheDocument()
     expect(screen.queryByTestId('employee-id-hint')).not.toBeInTheDocument()
@@ -183,7 +183,7 @@ describe('EmployeeForm — edit from the employee check', () => {
 
   it('returns to the employee check after saving a corrected employee', async () => {
     vi.mocked(updateEmployeeAction).mockResolvedValue({ ok: true, data: {} } as never)
-    render(<EmployeeForm mode="edit" employee={existingEmployee} currentSalary={15000} returnContext={editContext} />)
+    render(<EmployeeForm mode="edit" defaultWageEffectiveFrom="2026-11-26" employee={existingEmployee} currentSalary={15000} returnContext={editContext} />)
 
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
@@ -193,7 +193,7 @@ describe('EmployeeForm — edit from the employee check', () => {
 
   it('opens the employee profile after saving when there is no return context', async () => {
     vi.mocked(updateEmployeeAction).mockResolvedValue({ ok: true, data: {} } as never)
-    render(<EmployeeForm mode="edit" employee={existingEmployee} currentSalary={15000} />)
+    render(<EmployeeForm mode="edit" defaultWageEffectiveFrom="2026-11-26" employee={existingEmployee} currentSalary={15000} />)
 
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
 
@@ -205,7 +205,7 @@ describe('EmployeeForm — clearing an optional field on edit (issue #36)', () =
   it('sends gPay: null when GPay Number is cleared', async () => {
     vi.mocked(updateEmployeeAction).mockResolvedValue({ ok: true, data: {} } as never)
     const withGPay = { ...existingEmployee, gPay: '9876543210' } as EmployeeRecord
-    render(<EmployeeForm mode="edit" employee={withGPay} currentSalary={15000} currentHourlyRate={70} />)
+    render(<EmployeeForm mode="edit" defaultWageEffectiveFrom="2026-11-26" employee={withGPay} currentSalary={15000} currentHourlyRate={70} />)
 
     // Phone and GPay share a placeholder; GPay is the second field.
     const gPayInput = screen.getAllByPlaceholderText('+91 98765 43210')[1] as HTMLInputElement
@@ -238,7 +238,7 @@ describe('EmployeeForm — wage effective from (#37)', () => {
   })
 
   it('has no wage effective field in edit mode', () => {
-    render(<EmployeeForm mode="edit" employee={existingEmployee} currentSalary={15000} currentHourlyRate={70} />)
+    render(<EmployeeForm mode="edit" defaultWageEffectiveFrom="2026-11-26" employee={existingEmployee} currentSalary={15000} currentHourlyRate={70} />)
     expect(screen.queryByLabelText('Wage effective from')).not.toBeInTheDocument()
   })
 

@@ -16,6 +16,7 @@ vi.mock('@phosphor-icons/react', () => ({
 vi.mock('@/features/employee-management/actions/employee.actions', () => ({
   bulkUpdateStatusAction: vi.fn(),
   bulkUpdateHourlyRateAction: vi.fn(),
+  getDefaultWageChangeDateAction: vi.fn(async () => ({ ok: true, data: '2026-11-26' })),
   getEmployeeWageHistoryAction: vi.fn(),
 }))
 

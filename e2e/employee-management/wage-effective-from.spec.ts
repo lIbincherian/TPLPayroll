@@ -43,3 +43,43 @@ test('onboarding with an earlier wage effective date includes the employee in th
   await openPayrollSummary(page, WEEK)
   await expect(page.locator(`text=${NAME}`)).toBeVisible()
 })
+
+// #57: the edit form takes the date a changed wage applies from.
+test('editing the daily wage with a date closes the old wage the day before', async ({ page }) => {
+  const employee = await prisma.employee.create({
+    data: {
+      employeeId: testEmployeeId('WEF', 2),
+      employeeName: 'Asha Wageedit',
+      designation: 'Guard',
+      wageHistory: {
+        create: {
+          weeklySalary: 800,
+          hourlyRate: 100,
+          effectiveFrom: new Date('2026-04-02T00:00:00Z'),
+          changeSource: 'SEED',
+        },
+      },
+    },
+  })
+  // Seven days ahead is the latest date allowed, so it is after any approved week in the real data.
+  const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
+  const dayBefore = new Date(Date.now() + 6 * 86_400_000).toISOString().slice(0, 10)
+
+  await page.goto(`/employees/${employee.id}/edit`)
+  await expect(page.getByLabel('Wage effective from')).toHaveCount(0)
+  await page.getByPlaceholder('800').fill('1000')
+  const field = page.getByLabel('Wage effective from')
+  await expect(field).toHaveValue(/^\d{4}-\d{2}-\d{2}$/)
+  await field.fill(date)
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page).toHaveURL(new RegExp(`/employees/${employee.id}$`), { timeout: 30000 })
+
+  const rows = await prisma.employeeWageHistory.findMany({
+    where: { employeeId: employee.id },
+    orderBy: { effectiveFrom: 'asc' },
+  })
+  expect(rows.map((r) => [Number(r.weeklySalary), r.effectiveFrom.toISOString().slice(0, 10), r.effectiveTo?.toISOString().slice(0, 10)])).toEqual([
+    [800, '2026-04-02', dayBefore],
+    [1000, date, undefined],
+  ])
+})

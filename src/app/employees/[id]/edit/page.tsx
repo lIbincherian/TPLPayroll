@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation'
 import { AppShell } from '@/components/layout/AppShell'
 import { EmployeeForm } from '@/features/employee-management/components/EmployeeForm'
 import { getEmployeeById, getEmployeeWageHistory } from '@/features/employee-management/services/employee.service'
+import { getDefaultWageChangeDate } from '@/features/employee-management/services/wage-effective-from.service'
 import { buildEditReturnContext } from '@/features/employee-management/lib/return-context'
 import { EmployeeServiceError } from '@/features/employee-management/types/employee.types'
 import { getEmployeeSheetSyncState } from '@/features/settings/services/settings.service'
@@ -47,6 +48,7 @@ export default async function EditEmployeePage({ params, searchParams }: EditEmp
   }
 
   const currentWage = wageHistory[0]
+  const defaultWageEffectiveFrom = await getDefaultWageChangeDate(currentWage?.effectiveFrom ?? null)
   const { enabled: sheetManaged } = await getEmployeeSheetSyncState()
 
   return (
@@ -56,6 +58,7 @@ export default async function EditEmployeePage({ params, searchParams }: EditEmp
         employee={employee}
         currentSalary={currentWage?.weeklySalary}
         currentHourlyRate={currentWage?.hourlyRate}
+        defaultWageEffectiveFrom={defaultWageEffectiveFrom}
         returnContext={buildEditReturnContext({ returnTo })}
         sheetManaged={sheetManaged}
       />

@@ -1,7 +1,12 @@
 import { randomUUID } from 'crypto'
 import prisma from '@/lib/prisma'
 import type { Prisma } from '@prisma/client'
-import { resolveInitialWageEffectiveFrom } from '../lib/wage-effective-from'
+import {
+  closeWageRowAt,
+  resolveInitialWageEffectiveFrom,
+  resolveWageChangeDate,
+} from '../lib/wage-effective-from'
+import { getLatestApprovedWeekStart } from './wage-effective-from.service'
 import {
   CreateEmployeeSchema,
   UpdateEmployeeSchema,
@@ -378,6 +383,16 @@ export async function updateEmployee(
     changedFields.hourlyRate = { old: Number(currentWage.hourlyRate), new: computeHourlyRate(newSalary) }
   }
 
+  let wageFrom = today
+  if (wageChanged) {
+    const resolved = resolveWageChangeDate(parsed.data.wageEffectiveFrom, {
+      currentFrom: currentWage.effectiveFrom,
+      latestApprovedWeekStart: await getLatestApprovedWeekStart(),
+    })
+    if (!resolved.ok) throw new EmployeeServiceError('VALIDATION_ERROR', resolved.error)
+    wageFrom = resolved.date
+  }
+
   // Pre-generate a UUID for the new wage history entry (used only if wageChanged)
   const newWageHistoryId = randomUUID()
 
@@ -415,7 +430,7 @@ export async function updateEmployee(
     promises.push(
       prisma.employeeWageHistory.updateMany({
         where: { employeeId: id, effectiveTo: null },
-        data: { effectiveTo: today },
+        data: { effectiveTo: closeWageRowAt(wageFrom, currentWage.effectiveFrom) },
       })
     )
 
@@ -427,7 +442,7 @@ export async function updateEmployee(
           employeeId: id,
           weeklySalary: newSalary,
           hourlyRate: newHourlyRate,
-          effectiveFrom: today,
+          effectiveFrom: wageFrom,
           effectiveTo: null,
           changeSource: 'MANUAL',
         },
@@ -447,7 +462,7 @@ export async function updateEmployee(
             newSalary,
             oldHourlyRate: Number(currentWage.hourlyRate),
             newHourlyRate,
-            effectiveFrom: today,
+            effectiveFrom: wageFrom,
             changeSource: 'MANUAL',
           },
         },
@@ -587,7 +602,7 @@ export async function bulkUpdateHourlyRate(input: BulkHourlyRateUpdateInput): Pr
     )
   }
 
-  const effectiveDate = parsed.data.effectiveFrom ?? new Date()
+  const latestApprovedWeekStart = await getLatestApprovedWeekStart()
   const newDailyWage = parsed.data.newDailyWage
   const newHourlyRate = computeHourlyRate(newDailyWage)
   const result: BulkOperationResult = { succeeded: 0, skipped: 0, failed: 0, errors: [] }
@@ -616,13 +631,18 @@ export async function bulkUpdateHourlyRate(input: BulkHourlyRateUpdateInput): Pr
         continue
       }
 
+      const currentFrom = currentWage?.effectiveFrom ?? null
+      const resolved = resolveWageChangeDate(parsed.data.effectiveFrom, { currentFrom, latestApprovedWeekStart })
+      if (!resolved.ok) throw new EmployeeServiceError('VALIDATION_ERROR', resolved.error)
+      const effectiveDate = resolved.date
+
       const newWageEntryId = randomUUID()
 
       await prisma.$transaction([
         // Close previous open wage history entry
         prisma.employeeWageHistory.updateMany({
           where: { employeeId: id, effectiveTo: null },
-          data: { effectiveTo: effectiveDate },
+          data: { effectiveTo: closeWageRowAt(effectiveDate, currentFrom) },
         }),
 
         // Create new wage history entry

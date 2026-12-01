@@ -4,6 +4,7 @@ import type { Employee, EmployeeWageHistory, AuditLog } from '@prisma/client'
 // ─── Mock Prisma ─────────────────────────────────────────────────────────────
 vi.mock('@/lib/prisma', () => ({
   default: {
+    payrollRun: { findFirst: vi.fn(async () => null as unknown) },
     employee: {
       findUnique: vi.fn(),
       findMany: vi.fn(),
