@@ -87,7 +87,7 @@ function parseRow(raw: string[], rowNumber: number, columns: Map<string, TargetC
   const idCell = cell(raw, columns.get('Employee ID'))
   const employeeIdRaw = isBlankMarker(idCell) ? null : cleanIdText(idCell)
 
-  const salaryRaw = cell(raw, columns.get('Salary')).trim()
+  const salaryRaw = cell(raw, columns.get('Salary (Daily)')).trim()
   const salaryValue = isBlankMarker(salaryRaw) ? null : parseSalary(salaryRaw)
 
   const activeRaw = cell(raw, columns.get('Active')).trim()

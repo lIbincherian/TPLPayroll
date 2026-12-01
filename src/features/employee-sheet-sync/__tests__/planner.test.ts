@@ -5,7 +5,7 @@ import { SHEET_OWNED_FIELDS } from '../lib/columns'
 import type { EmployeeSnapshot, FieldValue, SheetOwnedField } from '../types/employee-sheet-sync.types'
 
 const TODAY = new Date('2026-11-24T00:00:00.000Z')
-const HEADER = ['Sr.', 'Employee ID', 'Employee Name', 'Designation', 'Salary', 'Date of Joining', 'Active', 'Phone', 'Site']
+const HEADER = ['Sr.', 'Employee ID', 'Employee Name', 'Designation', 'Salary (Daily)', 'Date of Joining', 'Active', 'Phone', 'Site']
 
 function row(o: Partial<Record<string, string>> = {}): string[] {
   const d: Record<string, string> = {
@@ -13,7 +13,7 @@ function row(o: Partial<Record<string, string>> = {}): string[] {
     'Employee ID': 'TPLGOAMSN001',
     'Employee Name': 'Ravi',
     Designation: 'MASON',
-    Salary: '800',
+    'Salary (Daily)': '800',
     'Date of Joining': '01/01/2025',
     Active: '',
     Phone: '',
@@ -90,9 +90,9 @@ describe('planSync: skips', () => {
   })
 
   it('NEW_REQUIRED_INVALID lists every problem', () => {
-    const p = plan([row({ 'Sr.': '3', 'Employee ID': 'TPLGOAMSN003', 'Employee Name': '', Designation: '', Salary: '4000/week', 'Date of Joining': 'X' })])
+    const p = plan([row({ 'Sr.': '3', 'Employee ID': 'TPLGOAMSN003', 'Employee Name': '', Designation: '', 'Salary (Daily)': '4000/week', 'Date of Joining': 'X' })])
     expect(p.skips[0].reason).toBe('NEW_REQUIRED_INVALID')
-    for (const label of ['Employee Name', 'Designation', 'Salary', 'Date of Joining']) {
+    for (const label of ['Employee Name', 'Designation', 'Salary (Daily)', 'Date of Joining']) {
       expect(p.skips[0].detail).toContain(label)
     }
   })
@@ -113,7 +113,7 @@ describe('planSync: skips', () => {
   })
 
   it('existing row with invalid salary and invalid joining date is NOT skipped', () => {
-    const p = plan([row({ Salary: '4000/week', 'Date of Joining': 'junk', Site: 'North' })], [emp()])
+    const p = plan([row({ 'Salary (Daily)': '4000/week', 'Date of Joining': 'junk', Site: 'North' })], [emp()])
     expect(p.skips).toHaveLength(0)
     expect(p.updates).toHaveLength(1)
     expect(p.updates[0].changes.map((c) => c.field)).toEqual(['site'])
@@ -205,10 +205,10 @@ describe('planSync: updates', () => {
 
 describe('planSync: warnings', () => {
   it('salary mismatch beyond 0.005 warns; within tolerance does not', () => {
-    const w1 = plan([row({ Salary: '900' })], [emp()]).warnings
+    const w1 = plan([row({ 'Salary (Daily)': '900' })], [emp()]).warnings
     expect(w1).toContainEqual({ kind: 'SALARY_MISMATCH', rowNumber: 2, employeeId: 'TPLGOAMSN001', sheet: 900, app: 800 })
-    expect(plan([row({ Salary: '800.004' })], [emp()]).warnings).toHaveLength(0)
-    expect(plan([row({ Salary: '800.006' })], [emp()]).warnings.some((w) => w.kind === 'SALARY_MISMATCH')).toBe(true)
+    expect(plan([row({ 'Salary (Daily)': '800.004' })], [emp()]).warnings).toHaveLength(0)
+    expect(plan([row({ 'Salary (Daily)': '800.006' })], [emp()]).warnings.some((w) => w.kind === 'SALARY_MISMATCH')).toBe(true)
   })
 
   it('no open wage gives app:null', () => {
@@ -217,7 +217,7 @@ describe('planSync: warnings', () => {
   })
 
   it('invalid sheet salary on an existing row gives no mismatch warning', () => {
-    const w = plan([row({ Salary: '4000/week' })], [emp()]).warnings
+    const w = plan([row({ 'Salary (Daily)': '4000/week' })], [emp()]).warnings
     expect(w).toHaveLength(0)
   })
 
@@ -270,7 +270,7 @@ describe('hashPlan', () => {
   it('changes when a change, a skip, a warning or an app-only entry changes', () => {
     const base = hashPlan(plan([row({ Site: 'A' })], [emp()]))
     expect(hashPlan(plan([row({ Site: 'B' })], [emp()]))).not.toBe(base)
-    expect(hashPlan(plan([row({ Site: 'A', Salary: '999' })], [emp()]))).not.toBe(base)
+    expect(hashPlan(plan([row({ Site: 'A', 'Salary (Daily)': '999' })], [emp()]))).not.toBe(base)
     expect(hashPlan(plan([row({ Site: 'A' })], [emp(), emp({ id: 'z', employeeId: 'TEST', number: null })]))).not.toBe(base)
     expect(hashPlan(plan([row({ Site: 'A' }), row({ 'Sr.': 'XXX' })], [emp()]))).not.toBe(base)
   })
