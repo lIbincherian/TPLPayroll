@@ -172,7 +172,7 @@ test.describe('Adjustment balances move once, when the revision is approved', ()
     // Rajesh: the 500 is taken off (1500 left); nothing is carried.
     expect(await adjustment(rajeshAdjustmentId)).toEqual({ status: 'ACTIVE', remaining: 1500, carried: 0 })
     expect(await application(rajeshApplicationId)).toEqual({ status: 'APPROVED', amount: 500, carriedTo: null })
-    expect(await nextWeekApplications(rajeshAdjustmentId)).toHaveLength(0)
+    expect(await nextWeekApplications(rajeshAdjustmentId)).toHaveLength(1) // its next instalment
 
     // The revision and the run agree with the balances: 500 deducted in total (Rajesh's), Anita paid in full.
     const revisions = await getRevisions(payrollRunId)
