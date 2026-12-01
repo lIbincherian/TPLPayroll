@@ -268,27 +268,41 @@ export function amountToApply(adj: PayrollAdjustment): number {
   return amount
 }
 
-/** A PENDING instalment for the week after `app`'s, unless that week already has one. */
+/**
+ * A PENDING instalment for the first week after `app`'s that has none. A week with an instalment decided in it
+ * (approved or skipped, when an earlier week is corrected or run late) is passed over: one per week at most.
+ */
 async function scheduleNextInstalment(
   db: AdjustmentDb,
   app: { payrollWeekStartDate: Date; payrollWeekEndDate: Date; employeeId: string },
   adj: PayrollAdjustment,
 ): Promise<void> {
-  const nextWeekStart = addDays(app.payrollWeekStartDate, 7)
-  const existing = await db.payrollAdjustmentApplication.findFirst({
-    where: { payrollAdjustmentId: adj.id, payrollWeekStartDate: nextWeekStart, approvalStatus: 'PENDING' },
-  })
-  if (existing) return
-  await db.payrollAdjustmentApplication.create({
-    data: {
-      payrollAdjustmentId: adj.id,
-      employeeId: app.employeeId,
-      payrollWeekStartDate: nextWeekStart,
-      payrollWeekEndDate: addDays(app.payrollWeekEndDate, 7),
-      appliedAmount: Number(adj.amount),
-      approvalStatus: 'PENDING',
-    },
-  })
+  for (let days = 7; ; days += 7) {
+    const payrollWeekStartDate = addDays(app.payrollWeekStartDate, days)
+    const inWeek = { payrollAdjustmentId: adj.id, payrollWeekStartDate }
+    const pending = await db.payrollAdjustmentApplication.findFirst({
+      where: { ...inWeek, approvalStatus: 'PENDING' },
+      select: { id: true },
+    })
+    if (pending) return
+    const decided = await db.payrollAdjustmentApplication.findFirst({
+      where: { ...inWeek, approvalStatus: { in: ['APPROVED', 'SKIPPED'] } },
+      select: { id: true },
+    })
+    if (decided) continue
+    if (adj.endPayrollWeekStartDate && payrollWeekStartDate > adj.endPayrollWeekStartDate) return
+    await db.payrollAdjustmentApplication.create({
+      data: {
+        payrollAdjustmentId: adj.id,
+        employeeId: app.employeeId,
+        payrollWeekStartDate,
+        payrollWeekEndDate: addDays(app.payrollWeekEndDate, days),
+        appliedAmount: Number(adj.amount),
+        approvalStatus: 'PENDING',
+      },
+    })
+    return
+  }
 }
 
 /**

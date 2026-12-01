@@ -251,3 +251,12 @@ describe('the missing-instalment warning', () => {
     expect((await getAdjustmentDetail('adj')).missingInstalment).toBe(expected)
   })
 })
+
+it('scheduling passes over weeks that already had their instalment', async () => {
+  seed('TOTAL_BALANCE', {}, [0, 1, 2])
+  await approveAdjustmentApplication('app-1')
+  await approveAdjustmentApplication('app-2')
+  await approveAdjustmentApplication('app-0')
+  expect(adj().remainingBalance).toBe(100)
+  expect(pendingWeeks()).toEqual([W(3)])
+})

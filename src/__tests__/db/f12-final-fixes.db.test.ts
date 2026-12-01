@@ -304,7 +304,7 @@ describe.skipIf(!enabled)('F12 final fixes (real database)', { timeout: 120000 }
 
       expect(await app(run.applicationId)).toMatchObject({ approvalStatus: 'SKIPPED', carriedTo: null })
       expect(await adj(run.adjustmentId)).toMatchObject({ status: 'ACTIVE', remainingBalance: 1500, skippedCarryForwardCount: 0 })
-      expect(await appsOf(run.adjustmentId)).toHaveLength(1)
+      expect(await appsOf(run.adjustmentId)).toHaveLength(2) // it and the next instalment its approval scheduled
     })
 
     it('recalculating moves nothing either, and the draft has no deduction', async () => {
@@ -361,7 +361,7 @@ describe.skipIf(!enabled)('F12 final fixes (real database)', { timeout: 120000 }
 
       expect(await adj(run.adjustmentId)).toMatchObject({ status: 'ACTIVE', remainingBalance: 2000, skippedCarryForwardCount: 0 })
       expect(await app(run.applicationId)).toMatchObject({ approvalStatus: 'PENDING', carriedTo: null })
-      expect(await appsOf(run.adjustmentId)).toHaveLength(1)
+      expect(await appsOf(run.adjustmentId)).toHaveLength(2) // it and the next instalment its approval scheduled
     })
   })
 
@@ -542,7 +542,7 @@ describe.skipIf(!enabled)('F12 final fixes (real database)', { timeout: 120000 }
       expect(await rawSnapshot()).toEqual(before)
       expect(await adj(run.adjustmentId)).toMatchObject({ status: 'ACTIVE', remainingBalance: 1500, skippedCarryForwardCount: 0 })
       expect(await app(run.applicationId)).toMatchObject({ approvalStatus: 'APPROVED', appliedAmount: 500, carriedTo: null })
-      expect(await appsOf(run.adjustmentId)).toHaveLength(1)
+      expect(await appsOf(run.adjustmentId)).toHaveLength(2) // it and the next instalment its approval scheduled
       expect(JSON.stringify(await prisma.payrollRun.findUniqueOrThrow({ where: { id: run.payrollRunId } }))).toBe(runBefore)
       expect(await prisma.payrollRevision.count({ where: { payrollRunId: run.payrollRunId } })).toBe(1) // the draft is gone
       expect((await prisma.payrollCorrectionSession.findFirstOrThrow({ where: { payrollRunId: run.payrollRunId } })).status).toBe('ABANDONED')
