@@ -4,7 +4,7 @@ import { useState, useCallback, useEffect } from 'react'
 import { CurrencyCircleDollar, SpinnerGap } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { bulkUpdateHourlyRateAction } from '@/features/employee-management/actions/employee.actions'
-import { getEmployeeWageHistoryAction } from '@/features/employee-management/actions/employee.actions'
+import { getDefaultWageChangeDateAction, getEmployeeWageHistoryAction } from '@/features/employee-management/actions/employee.actions'
 import type { EmployeeListItem } from '@/features/employee-management/types/employee.types'
 import { computeHourlyRate } from '@/features/employee-management/utils/wage'
 
@@ -22,9 +22,8 @@ interface EmployeeRateInfo {
 }
 
 export function BulkRateDialog({ employees, onClose, onComplete }: BulkRateDialogProps) {
-  const today = new Date()
   const [rateValue, setRateValue] = useState('')
-  const [dateValue, setDateValue] = useState(today.toISOString().split('T')[0])
+  const [dateValue, setDateValue] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [isProcessing, setIsProcessing] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
@@ -52,6 +51,8 @@ export function BulkRateDialog({ employees, onClose, onComplete }: BulkRateDialo
           })
         }
       }
+      const defaultDate = await getDefaultWageChangeDateAction()
+      if (defaultDate.ok) setDateValue(defaultDate.data)
       setEmployeeRates(rates)
       setIsLoading(false)
     }
@@ -89,16 +90,21 @@ export function BulkRateDialog({ employees, onClose, onComplete }: BulkRateDialo
     setIsProcessing(false)
 
     if (result.ok) {
-      const { succeeded, skipped, failed } = result.data
+      const { succeeded, skipped, failed, errors } = result.data
       if (failed === 0) {
         let msg = `Daily wage updated for ${succeeded} employee${succeeded !== 1 ? 's' : ''}`
         if (skipped > 0) msg += ` (${skipped} already at ₹${wage})`
         toast.success(msg)
       } else {
-        toast.warning(`${succeeded} succeeded, ${failed} failed`)
+        // Keep the dialog open with the reason: what succeeded is skipped when it is sent again.
+        const names = employees.filter((e) => errors.some((x) => x.employeeId === e.id)).map((e) => e.employeeName)
+        const reasons = [...new Set(errors.map((x) => x.error))].join(' ')
+        setError(`${succeeded} succeeded, ${failed} failed (${names.join(', ')}). ${reasons}`)
+        return
       }
     } else {
-      toast.error(result.error)
+      setError(result.error)
+      return
     }
 
     onComplete()
@@ -187,9 +193,6 @@ export function BulkRateDialog({ employees, onClose, onComplete }: BulkRateDialo
               <p className="text-xs text-zinc-500 mt-1" id="bulk-rate-hourly">
                 Hourly rate: <span className="font-mono text-zinc-700" data-testid="bulk-computed-hourly-rate">{computedRate !== null ? `₹${computedRate.toFixed(2)}` : '—'}</span>
               </p>
-              {error && (
-                <p className="text-rose-600 text-xs mt-1">{error}</p>
-              )}
             </div>
 
             {/* Effective From */}
@@ -200,11 +203,15 @@ export function BulkRateDialog({ employees, onClose, onComplete }: BulkRateDialo
               <input
                 type="date"
                 value={dateValue}
-                onChange={(e) => setDateValue(e.target.value)}
+                onChange={(e) => { setDateValue(e.target.value); setError(null) }}
                 className="w-full px-3 py-2 text-sm rounded-xl bg-white border border-zinc-200/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-zinc-900 transition-colors duration-200"
                 id="bulk-rate-date"
               />
+              <p className="text-xs text-zinc-500 mt-1">Applies to the whole payroll week containing this date.</p>
             </div>
+            {error && (
+              <p role="alert" className="col-span-2 max-h-24 overflow-y-auto text-rose-600 text-xs">{error}</p>
+            )}
           </div>
         )}
 

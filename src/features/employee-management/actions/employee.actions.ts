@@ -11,6 +11,7 @@ import {
   getDistinctDesignations,
   getDistinctSites,
 } from '@/features/employee-management/services/employee.service'
+import { getDefaultWageChangeDate } from '@/features/employee-management/services/wage-effective-from.service'
 import {
   EmployeeServiceError,
   type CreateEmployeeInput,
@@ -153,6 +154,17 @@ export async function bulkUpdateHourlyRateAction(
   try {
     const result = await bulkUpdateHourlyRate(input)
     return ok(result)
+  } catch (e) {
+    return handleError(e)
+  }
+}
+
+// ─── getDefaultWageChangeDateAction ───────────────────────────────────────────
+
+/** The first unapproved payroll week's start, which the bulk dialog prefills. */
+export async function getDefaultWageChangeDateAction(): Promise<ActionResult<string>> {
+  try {
+    return ok(await getDefaultWageChangeDate(null))
   } catch (e) {
     return handleError(e)
   }

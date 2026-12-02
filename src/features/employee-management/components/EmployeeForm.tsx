@@ -19,6 +19,7 @@ import {
 import { computeHourlyRate } from '@/features/employee-management/utils/wage'
 import {
   isWageEffectiveTooFarAhead,
+  WAGE_DATE_REQUIRED,
   WAGE_EFFECTIVE_TOO_FAR_AHEAD,
 } from '@/features/employee-management/lib/wage-effective-from'
 
@@ -46,6 +47,8 @@ interface EmployeeFormProps {
   currentSalary?: number
   /** Stored hourly rate — kept while the daily wage is unchanged, so it may differ from daily / 8 */
   currentHourlyRate?: number
+  /** Prefilled date a changed wage applies from ('YYYY-MM-DD'); blank when the user has to pick one (edit only). */
+  defaultWageEffectiveFrom?: string
   /** Present when the form was opened from another screen (the attendance employee check).
    * Re-routes the back link and the post-save navigation back there. */
   returnContext?: EmployeeReturnContext
@@ -173,6 +176,7 @@ export function EmployeeForm({
   employee,
   currentSalary,
   currentHourlyRate,
+  defaultWageEffectiveFrom = '',
   returnContext,
   sheetManaged = false,
 }: EmployeeFormProps) {
@@ -212,7 +216,7 @@ export function EmployeeForm({
       : '',
     isActive: employee?.isActive ?? true,
     salary: currentSalary !== undefined ? String(currentSalary) : '',
-    wageEffectiveFrom: '',
+    wageEffectiveFrom: isEdit ? defaultWageEffectiveFrom : '',
   }
 
   const {
@@ -229,6 +233,7 @@ export function EmployeeForm({
     !isNaN(dailyWage) && dailyWage >= 0 ? computeHourlyRate(dailyWage) : null
   // On edit, an unchanged daily wage keeps the stored rate; only a new wage gets daily / 8.
   const keepsStoredRate = currentHourlyRate !== undefined && dailyWage === currentSalary
+  const wageChanged = isEdit && currentSalary !== undefined && !isNaN(dailyWage) && dailyWage !== currentSalary
   const shownHourlyRate = keepsStoredRate ? currentHourlyRate : computedHourlyRate
   let hourlyRateHint = 'Daily wage ÷ 8 hours'
   if (keepsStoredRate) {
@@ -265,6 +270,7 @@ export function EmployeeForm({
           dateOfResignation: toDateOrNull(data.dateOfResignation),
           isActive: data.isActive,
           salary: isNaN(salaryNum) ? undefined : salaryNum,
+          wageEffectiveFrom: wageChanged ? toDateOrUndefined(data.wageEffectiveFrom) : undefined,
         }
         // Client-side validate update schema
         const parsed = UpdateEmployeeSchema.safeParse(payload)
@@ -529,17 +535,23 @@ export function EmployeeForm({
               <p id="hourly-rate-hint" data-testid="hourly-rate-hint" className="text-xs text-zinc-500">{hourlyRateHint}</p>
             </div>
 
-            {!isEdit && (
+            {(!isEdit || wageChanged) && (
               <FieldWrapper
                 label="Wage effective from"
                 error={errors.wageEffectiveFrom?.message}
                 warning={wageStartsBeforeJoining ? 'Earlier than the date of joining' : undefined}
-                hint="Leave blank to use the date of joining, or the 1st of this month."
+                required={wageChanged && !defaultWageEffectiveFrom}
+                hint={
+                  isEdit
+                    ? 'Applies to the whole payroll week containing this date.'
+                    : 'Leave blank to use the date of joining, or the 1st of this month.'
+                }
               >
                 <input
                   {...register('wageEffectiveFrom', {
                     validate: (val) => {
                       const date = toDateOrUndefined(val)
+                      if (wageChanged && !date && !defaultWageEffectiveFrom) return WAGE_DATE_REQUIRED
                       return date && isWageEffectiveTooFarAhead(date) ? WAGE_EFFECTIVE_TOO_FAR_AHEAD : true
                     },
                   })}

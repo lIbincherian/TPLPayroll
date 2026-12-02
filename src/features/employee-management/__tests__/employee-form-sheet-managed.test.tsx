@@ -46,7 +46,7 @@ function readOnlyInputs(container: HTMLElement) {
 describe('EmployeeForm sheetManaged', () => {
   it('makes the 14 sheet-owned inputs readOnly with aria-readonly, and shows one note', () => {
     const { container } = render(
-      <EmployeeForm mode="edit" employee={employee} currentSalary={800} currentHourlyRate={100} sheetManaged />,
+      <EmployeeForm mode="edit" defaultWageEffectiveFrom="2026-11-26" employee={employee} currentSalary={800} currentHourlyRate={100} sheetManaged />,
     )
     const ro = readOnlyInputs(container)
     expect(ro).toHaveLength(14)
@@ -56,7 +56,7 @@ describe('EmployeeForm sheetManaged', () => {
   })
 
   it('keeps daily wage, status and Employee ID editable', () => {
-    render(<EmployeeForm mode="edit" employee={employee} currentSalary={800} currentHourlyRate={100} sheetManaged />)
+    render(<EmployeeForm mode="edit" defaultWageEffectiveFrom="2026-11-26" employee={employee} currentSalary={800} currentHourlyRate={100} sheetManaged />)
     const salary = screen.getByPlaceholderText('800') as HTMLInputElement
     expect(salary.readOnly).toBe(false)
     expect(salary).not.toBeDisabled()
@@ -67,12 +67,12 @@ describe('EmployeeForm sheetManaged', () => {
   })
 
   it('a locked field cannot be edited through the keyboard-typed value (readOnly attr present)', () => {
-    render(<EmployeeForm mode="edit" employee={employee} currentSalary={800} currentHourlyRate={100} sheetManaged />)
+    render(<EmployeeForm mode="edit" defaultWageEffectiveFrom="2026-11-26" employee={employee} currentSalary={800} currentHourlyRate={100} sheetManaged />)
     expect((screen.getByDisplayValue('Kavitha Rajan') as HTMLInputElement).readOnly).toBe(true)
   })
 
   it('without sheetManaged nothing is read-only and there is no note', () => {
-    const { container } = render(<EmployeeForm mode="edit" employee={employee} currentSalary={800} currentHourlyRate={100} />)
+    const { container } = render(<EmployeeForm mode="edit" defaultWageEffectiveFrom="2026-11-26" employee={employee} currentSalary={800} currentHourlyRate={100} />)
     expect(readOnlyInputs(container)).toHaveLength(0)
     expect(screen.queryByTestId(NOTE)).not.toBeInTheDocument()
   })
@@ -85,7 +85,7 @@ describe('EmployeeForm sheetManaged', () => {
 
   it('saving without touching a locked field resubmits the stored values unchanged (so the server guard passes)', async () => {
     vi.mocked(updateEmployeeAction).mockResolvedValue({ ok: true, data: employee } as never)
-    render(<EmployeeForm mode="edit" employee={employee} currentSalary={800} currentHourlyRate={100} sheetManaged />)
+    render(<EmployeeForm mode="edit" defaultWageEffectiveFrom="2026-11-26" employee={employee} currentSalary={800} currentHourlyRate={100} sheetManaged />)
     fireEvent.change(screen.getByPlaceholderText('800'), { target: { value: '900' } })
     fireEvent.click(screen.getByRole('button', { name: /save/i }))
     await waitFor(() => expect(updateEmployeeAction).toHaveBeenCalled())

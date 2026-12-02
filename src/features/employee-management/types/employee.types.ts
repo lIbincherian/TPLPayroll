@@ -27,13 +27,14 @@ const EmployeeFieldsSchema = z.object({
   salary: z.number({ error: 'Daily wage is required' }).min(0),
 })
 
-// The wage effective date only applies to the first wage row, so updates never accept it.
+const WageEffectiveFromSchema = z
+  .date()
+  .optional()
+  .nullable()
+  .refine((d) => !d || !isWageEffectiveTooFarAhead(d), WAGE_EFFECTIVE_TOO_FAR_AHEAD)
+
 export const CreateEmployeeSchema = EmployeeFieldsSchema.extend({
-  wageEffectiveFrom: z
-    .date()
-    .optional()
-    .nullable()
-    .refine((d) => !d || !isWageEffectiveTooFarAhead(d), WAGE_EFFECTIVE_TOO_FAR_AHEAD),
+  wageEffectiveFrom: WageEffectiveFromSchema,
 })
 
 export type CreateEmployeeInput = z.infer<typeof CreateEmployeeSchema>
@@ -51,6 +52,8 @@ export const UpdateEmployeeSchema = EmployeeFieldsSchema.partial()
     healthCardId: z.string().optional().nullable(),
     gPay: z.string().optional().nullable(),
     bankAccount: z.string().optional().nullable(),
+    // Used only when the salary changes.
+    wageEffectiveFrom: WageEffectiveFromSchema,
   })
 
 export type UpdateEmployeeInput = z.infer<typeof UpdateEmployeeSchema>
@@ -71,7 +74,7 @@ export type BulkStatusUpdateInput = z.infer<typeof BulkStatusUpdateSchema>
 export const BulkHourlyRateUpdateSchema = z.object({
   ids: z.array(z.string().min(1)).min(1, 'At least one employee must be selected'),
   newDailyWage: z.number().gt(0, 'Daily wage must be greater than 0'),
-  effectiveFrom: z.date().optional(),
+  effectiveFrom: WageEffectiveFromSchema,
 })
 
 export type BulkHourlyRateUpdateInput = z.infer<typeof BulkHourlyRateUpdateSchema>
