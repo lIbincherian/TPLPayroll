@@ -3,7 +3,11 @@ import { render, screen, within } from '@testing-library/react'
 import { PayrollSummaryStep } from '@/features/payroll-generation/components/PayrollSummaryStep'
 import type { EmployeePayrollRow, PayrollSummary } from '@/features/payroll-generation/types/payroll.types'
 
-function employee(code: string, bankAccount: string | null = 'ACC1'): EmployeePayrollRow {
+function employee(
+  code: string,
+  bankDetails = 'HDFC Bank, ACC1, HDFC0001234, First Last, Self',
+  whatsappNumber = '9567031213',
+): EmployeePayrollRow {
   return {
     employeeId: `id-${code}`,
     employeeCode: code,
@@ -12,7 +16,9 @@ function employee(code: string, bankAccount: string | null = 'ACC1'): EmployeePa
     designationShort: null,
     site: null,
     gPay: null,
-    bankAccount,
+    bankAccount: 'ACC1',
+    whatsappNumber,
+    bankDetails,
     weeklySalaryUsed: 2500,
     hourlyRateUsed: 62.5,
     regularHours: 40,
@@ -30,7 +36,7 @@ const SUMMARY: PayrollSummary = {
   weekStart: new Date('2026-11-05T00:00:00.000Z'),
   weekEnd: new Date('2026-11-11T00:00:00.000Z'),
   attendanceApprovedAt: new Date('2026-11-12T08:00:00.000Z'),
-  employees: [employee('TPLGOASHT231'), employee('TPLGOASHT232', '  ')],
+  employees: [employee('TPLGOASHT231'), employee('TPLGOASHT232', '-', '')],
   totals: {
     totalRegularHours: 80,
     totalOvertimeHours: 4,
@@ -82,7 +88,7 @@ describe('PayrollSummaryStep', () => {
     )
   })
 
-  it('fills each row with Sl No., bank account, UTC salary dates and the payment reference', () => {
+  it('fills each row with Sl No., WhatsApp, merged bank details, UTC salary dates and the payment reference', () => {
     const table = renderStep()
     const [, first, second] = within(table).getAllByRole('row')
     const cells = within(first).getAllByRole('cell').map((td) => td.textContent)
@@ -91,8 +97,8 @@ describe('PayrollSummaryStep', () => {
       'TPLGOASHT231',
       'Name TPLGOASHT231',
       '—',
-      '—',
-      'ACC1',
+      '9567031213',
+      'HDFC Bank, ACC1, HDFC0001234, First Last, Self',
       '',
       '05 Nov 2026',
       '11 Nov 2026',
@@ -106,6 +112,7 @@ describe('PayrollSummaryStep', () => {
     ])
     const secondCells = within(second).getAllByRole('cell').map((td) => td.textContent)
     expect(secondCells[0]).toBe('2')
+    expect(secondCells[4]).toBe('—')
     expect(secondCells[5]).toBe('—')
   })
 

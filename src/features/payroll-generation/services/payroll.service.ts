@@ -19,6 +19,7 @@ import {
 import { listAttendanceWeeks } from '@/features/attendance-sync/services/week-list.service'
 import { lockWeekRow } from '@/features/attendance-sync/services/week-lock.service'
 import { TRANSACTION_TIMEOUT_MS } from '@/features/attendance-sync/lib/constants'
+import { formatBankDetails, formatWhatsappDigits } from '@/features/payroll-generation/lib/summary-fields'
 
 // ─── Pure calculation helpers (exported for unit testing) ────────────────────
 
@@ -198,7 +199,12 @@ export async function calculatePayroll(
           designationShort: true,
           site: true,
           gPay: true,
+          whatsappNumber: true,
           bankAccount: true,
+          bankName: true,
+          bankHolderName: true,
+          bankHolderRelation: true,
+          ifscCode: true,
           wageHistory: {
             where: {
               effectiveFrom: { lte: weekEnd },
@@ -287,6 +293,8 @@ export async function calculatePayroll(
       site: employee.site,
       gPay: employee.gPay,
       bankAccount: employee.bankAccount,
+      whatsappNumber: formatWhatsappDigits(employee.whatsappNumber),
+      bankDetails: formatBankDetails(employee),
       weeklySalaryUsed: weeklySalary,
       hourlyRateUsed: hourlyRate,
       regularHours,
