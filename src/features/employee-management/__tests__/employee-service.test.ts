@@ -4,6 +4,7 @@ import type { Employee, EmployeeWageHistory, AuditLog } from '@prisma/client'
 // ─── Mock Prisma ─────────────────────────────────────────────────────────────
 vi.mock('@/lib/prisma', () => ({
   default: {
+    payrollRun: { findFirst: vi.fn(async () => null as unknown) },
     employee: {
       findUnique: vi.fn(),
       findMany: vi.fn(),
@@ -218,9 +219,9 @@ describe('createEmployee', () => {
       expect(storedEffectiveFrom().toISOString()).toBe('2026-10-01T00:00:00.000Z')
     })
 
-    it('the update schema does not accept the field', () => {
-      const parsed = UpdateEmployeeSchema.safeParse({ wageEffectiveFrom: new Date('2026-10-01') })
-      expect(parsed.success && 'wageEffectiveFrom' in parsed.data).toBe(false)
+    it('the update schema accepts the field (#57) and limits it the same way', () => {
+      expect(UpdateEmployeeSchema.safeParse({ wageEffectiveFrom: new Date('2026-01-01') }).success).toBe(true)
+      expect(UpdateEmployeeSchema.safeParse({ wageEffectiveFrom: new Date('2100-01-01') }).success).toBe(false)
     })
   })
 
@@ -585,7 +586,70 @@ describe('updateEmployee', () => {
     expect(prisma.employeeWageHistory.create).not.toHaveBeenCalled()
   })
 
-  it('closes previous wage history entry effectiveTo=today on salary change', async () => {
+  describe('wage effective date of an edit (#57)', () => {
+    const at = (iso: string) => new Date(`${iso}T00:00:00Z`)
+    const run = vi.mocked(prisma.payrollRun.findFirst)
+
+    beforeEach(() => {
+      vi.useFakeTimers({ now: at('2026-12-01'), toFake: ['Date'] })
+      vi.mocked(prisma.employee.findUnique).mockResolvedValue(makeEmployee())
+      vi.mocked(prisma.employeeWageHistory.findMany).mockResolvedValue([makeWageHistory({ effectiveFrom: at('2026-01-01') })])
+      vi.mocked(prisma.$transaction).mockImplementation(async (p) => Promise.all(p as unknown as Promise<unknown>[]))
+      run.mockResolvedValue({ payrollWeekStartDate: at('2026-11-19') } as never)
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+      run.mockResolvedValue(null as never)
+    })
+
+    const expectRows = (from: string, to: string) => {
+      expect(prisma.employeeWageHistory.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ effectiveFrom: at(from), effectiveTo: null }),
+      })
+      expect(prisma.employeeWageHistory.updateMany).toHaveBeenCalledWith({
+        where: { employeeId: 'uuid-1', effectiveTo: null },
+        data: { effectiveTo: at(to) },
+      })
+      expect(prisma.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          entityType: 'WAGE_HISTORY',
+          detailsJson: expect.objectContaining({ effectiveFrom: at(from) }),
+        }),
+      })
+    }
+
+    it('stores the date, closes the old row the day before and logs it', async () => {
+      await updateEmployee('uuid-1', { salary: 14000, wageEffectiveFrom: at('2026-11-30') })
+      expectRows('2026-11-30', '2026-11-29')
+    })
+
+    it('a blank date is the Thursday after the latest approved or revised week', async () => {
+      await updateEmployee('uuid-1', { salary: 14000 })
+      expectRows('2026-11-26', '2026-11-25')
+      expect(run).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { status: { in: ['APPROVED', 'REVISED'] } },
+          orderBy: { payrollWeekStartDate: 'desc' },
+        }),
+      )
+    })
+
+    it.each(['2026-12-09', '2026-11-25', '2025-12-31'])('refuses %s and writes nothing', async (iso) => {
+      await expect(updateEmployee('uuid-1', { salary: 14000, wageEffectiveFrom: at(iso) })).rejects.toMatchObject({
+        code: 'VALIDATION_ERROR',
+      })
+      expect(prisma.$transaction).not.toHaveBeenCalled()
+    })
+
+    it('a date with an unchanged salary writes no wage row', async () => {
+      const salary = Number(makeWageHistory().weeklySalary)
+      await updateEmployee('uuid-1', { salary, site: 'X', wageEffectiveFrom: at('2026-11-01') })
+      expect(prisma.employeeWageHistory.create).not.toHaveBeenCalled()
+      expect(prisma.employeeWageHistory.updateMany).not.toHaveBeenCalled()
+    })
+  })
+
+  it('closes previous wage history entry on salary change', async () => {
     const existing = makeEmployee()
     const existingWage = makeWageHistory()
     vi.mocked(prisma.employee.findUnique).mockResolvedValue(existing)

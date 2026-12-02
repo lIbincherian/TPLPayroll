@@ -20,7 +20,7 @@ const SALARY_TOLERANCE = 0.005
 const REQUIRED_LABELS: Record<string, string> = {
   employeeName: 'Employee Name',
   designation: 'Designation',
-  salary: 'Salary',
+  salary: 'Salary (Daily)',
   dateOfJoining: 'Date of Joining',
 }
 

@@ -37,6 +37,7 @@ vi.mock('@/lib/prisma', () => ({
 
 // ─── Mock F05 adjustment service ──────────────────────────────────────────────
 vi.mock('@/features/payroll-adjustments/services/adjustment.service', () => ({
+  findOverdueOfLeftOut: vi.fn(async () => []),
   getAdjustmentsForWeekReview: vi.fn(),
   skipAdjustmentApplication: vi.fn(),
 }))
@@ -191,7 +192,7 @@ function makeSummary(overrides: Partial<PayrollSummary> = {}): PayrollSummary {
         designationShort: null,
         site: null,
         gPay: null,
-        bankAccount: null,
+        bankAccount: null, whatsappNumber: '', bankDetails: '-',
         weeklySalaryUsed: 2500,
         hourlyRateUsed: 62.5,
         regularHours: 46,
@@ -787,6 +788,30 @@ describe('calculatePayroll', () => {
     expect(summary.totals.totalOvertimeHours).toBe(1.25)
   })
 
+  it('fills the WhatsApp digits and the merged bank details the summary downloads show', async () => {
+    vi.mocked(prisma.attendanceUpload.findFirst).mockResolvedValue(makeUpload())
+    const record = makeRecordWithEmployee({ id: 'r1', employeeDbId: 'emp-1', code: 'TPLGOAHLP207', date: '2025-03-06', regular: 8 })
+    vi.mocked(prisma.attendanceRecord.findMany).mockResolvedValue([
+      {
+        ...record,
+        employee: {
+          ...record.employee,
+          whatsappNumber: ' wa.me/91763096942',
+          bankAccount: '123',
+          bankName: 'SBI',
+          ifscCode: 'SBIN0001',
+          bankHolderName: 'Asha',
+          bankHolderRelation: 'Wife',
+        },
+      },
+    ] as never)
+
+    const summary = await calculatePayroll(WEEK_START, WEEK_END)
+
+    expect(summary.employees[0].whatsappNumber).toBe('91763096942')
+    expect(summary.employees[0].bankDetails).toBe('SBI, 123, SBIN0001, Asha, Wife')
+  })
+
   it('rounds each row to the whole rupee and totals the rounded rows', async () => {
     // Each row's gross is 10.50 → 11. The rows sum to 33; rounding the unrounded 31.50 would give 32.
     vi.mocked(prisma.attendanceUpload.findFirst).mockResolvedValue(makeUpload())
@@ -971,7 +996,7 @@ describe('approvePayroll', () => {
         designationShort: null,
         site: null,
         gPay: null,
-        bankAccount: null,
+        bankAccount: null, whatsappNumber: '', bankDetails: '-',
         weeklySalaryUsed: 3200,
         hourlyRateUsed: 80,
         regularHours: 46,
@@ -1089,6 +1114,7 @@ describe('approvePayroll', () => {
       { id: 'app-left-approved', employeeId: 'emp-left-out', approvalStatus: 'APPROVED', payrollRunId: null, adjStatus: 'ACTIVE' },
       { id: 'app-left-rejected', employeeId: 'emp-left-out', approvalStatus: 'REJECTED', payrollRunId: null, adjStatus: 'ACTIVE' },
       { id: 'app-left-linked', employeeId: 'emp-left-out', approvalStatus: 'APPROVED', payrollRunId: 'older-run', adjStatus: 'ACTIVE' },
+      { id: 'app-left-completed', employeeId: 'emp-left-out', approvalStatus: 'PENDING', payrollRunId: null, adjStatus: 'COMPLETED' },
       { id: 'app-left-cancelled', employeeId: 'emp-left-out', approvalStatus: 'PENDING', payrollRunId: null, adjStatus: 'CANCELLED' },
     ]
 
@@ -1097,9 +1123,8 @@ describe('approvePayroll', () => {
       vi.mocked(prisma.payrollAdjustmentApplication.findMany).mockImplementation((async (args: {
         where: {
           payrollRunId: null
-          approvalStatus: { in: string[] }
           employeeId: { notIn: string[] }
-          payrollAdjustment: { status: { not: string } }
+          OR: Array<{ approvalStatus: string; payrollAdjustment: { status: string | { not: string } } }>
         }
       }) => {
         const w = args.where
@@ -1107,11 +1132,13 @@ describe('approvePayroll', () => {
           .filter(
             (a) =>
               a.payrollRunId === w.payrollRunId &&
-              w.approvalStatus.in.includes(a.approvalStatus) &&
               !w.employeeId.notIn.includes(a.employeeId) &&
-              a.adjStatus !== w.payrollAdjustment.status.not,
+              w.OR.some(({ approvalStatus, payrollAdjustment: { status } }) =>
+                a.approvalStatus === approvalStatus &&
+                (typeof status === 'string' ? a.adjStatus === status : a.adjStatus !== status.not),
+              ),
           )
-          .map((a) => ({ id: a.id }))
+          .map((a) => ({ id: a.id, payrollAdjustmentId: `adj-of-${a.id}` }))
       }) as never)
     }
 
@@ -1149,11 +1176,13 @@ describe('approvePayroll', () => {
         where: {
           payrollWeekStartDate: WEEK_START,
           payrollRunId: null,
-          approvalStatus: { in: ['PENDING', 'APPROVED'] },
           employeeId: { notIn: ['emp-uuid-1'] },
-          payrollAdjustment: { status: { not: 'CANCELLED' } },
+          OR: [
+            { approvalStatus: 'APPROVED', payrollAdjustment: { status: { not: 'CANCELLED' } } },
+            { approvalStatus: 'PENDING', payrollAdjustment: { status: 'ACTIVE' } },
+          ],
         },
-        select: { id: true },
+        select: { id: true, payrollAdjustmentId: true },
         // the skips lock their adjustments' rows, in adjustment id order
         orderBy: [{ payrollAdjustmentId: 'asc' }, { id: 'asc' }],
       })

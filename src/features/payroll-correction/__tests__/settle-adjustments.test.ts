@@ -458,14 +458,14 @@ describe('approveRevision, applied before and left PENDING for a paid employee: 
 // ─── Row 4: not applied before, now APPROVED ─────────────────────────────────
 
 describe('approveRevision, not applied before and now APPROVED: it is applied now, at the amount stored when it was approved', () => {
-  it('TOTAL_BALANCE 2000, nothing applied yet (PENDING): approved, 500 taken off, 1500 left, ACTIVE, no instalment scheduled', async () => {
+  it('TOTAL_BALANCE 2000, nothing applied yet (PENDING): approved, 500 taken off, 1500 left, ACTIVE, the next instalment scheduled', async () => {
     seedAdjustment(totalBalance(2000), [pending()])
 
     await correct({ approve: ['app-1'] })
 
     expect(appRow()).toMatchObject({ approvalStatus: 'APPROVED', appliedAmount: 500 })
     expect(adjRow()).toMatchObject({ remainingBalance: 1500, status: 'ACTIVE', skippedCarryForwardCount: 0 })
-    expect(appsOf()).toHaveLength(1)
+    expect(nextWeek()).toHaveLength(1)
   })
 
   it('the 70/50 cap: 50 left at 70 a week. It is stored as 50, takes 50 off, 0 left, COMPLETED', async () => {
@@ -548,7 +548,7 @@ describe('approveRevision, not applied before and now APPROVED: it is applied no
 
     expect(appRow()).toMatchObject({ approvalStatus: 'APPROVED', carriedForwardToPayrollWeekStartDate: null, appliedAmount: 500 })
     expect(adjRow()).toMatchObject({ remainingBalance: 1500, status: 'ACTIVE' })
-    expect(nextWeek()).toHaveLength(0) // the PENDING that waited for next week is gone
+    expect(nextWeek()).toHaveLength(1) // the PENDING that waited is replaced by the next instalment
   })
 
   it('an application created after the correction opened (not in the snapshot) and approved: applied now', async () => {

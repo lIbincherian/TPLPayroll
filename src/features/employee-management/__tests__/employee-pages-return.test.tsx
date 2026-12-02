@@ -7,6 +7,9 @@ import type { ReactNode } from 'react'
 // US-12.35 AC2: /employees/new renders without any attendance upload session, and passes the
 // return context from its search params to the form. The edit page does the same for returnTo.
 
+vi.mock('@/features/employee-management/services/wage-effective-from.service', () => ({
+  getDefaultWageChangeDate: vi.fn(async () => '2026-11-26'),
+}))
 vi.mock('@/components/layout/AppShell', () => ({
   AppShell: ({ children }: { children: ReactNode }) => <div data-testid="app-shell">{children}</div>,
 }))

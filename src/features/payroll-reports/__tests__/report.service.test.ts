@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { paymentReference } from '@/features/attendance-sync/lib/week'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createRequire } from 'node:module'
 
@@ -68,6 +69,7 @@ import prisma from '@/lib/prisma'
 import {
   formatSlipDate,
   formatZipFileName,
+  formatBankDetails,
   formatSlipPdfName,
   formatCurrencyPdf,
   formatNetPayPdf,
@@ -245,18 +247,53 @@ describe('formatZipFileName', () => {
   })
 })
 
+describe('formatBankDetails', () => {
+  const all = {
+    bankAccount: ' 0009201700065570 ',
+    bankName: 'HDFC Bank',
+    bankHolderName: 'First Last',
+    bankHolderRelation: 'Self',
+    ifscCode: 'HDFC0001234',
+  }
+  const none = { bankAccount: null, bankName: ' ', bankHolderName: '', bankHolderRelation: null, ifscCode: null }
+
+  it.each([
+    [all, 'HDFC Bank, 0009201700065570, HDFC0001234, First Last, Self'],
+    [{ ...all, bankHolderName: null, bankHolderRelation: '  ' }, 'HDFC Bank, 0009201700065570, HDFC0001234'],
+    [{ ...none, bankAccount: '123' }, '123'],
+    [{ ...none, ifscCode: 'X' }, 'X'],
+    [none, '-'],
+  ])('%j -> %s', (employee, expected) => {
+    expect(formatBankDetails(employee)).toBe(expected)
+  })
+})
+
 describe('formatSlipPdfName', () => {
-  it('replaces spaces with underscores', () => {
-    expect(formatSlipPdfName('EMP-001', 'Ravi Kumar')).toBe('EMP-001_Ravi_Kumar.pdf')
+  const week = new Date('2026-11-26T00:00:00Z')
+
+  it.each([
+    ['TPLGOAXXX101', 'First Last', '101_TPLGOAXXX101_First_Last_W48Y26.pdf'],
+    ['TPLGOAMSN032', 'First Last', '032_TPLGOAMSN032_First_Last_W48Y26.pdf'],
+    ['TPLGOAXXX', 'First Last', 'TPLGOAXXX_First_Last_W48Y26.pdf'],
+    ['EMP-001', '  First \t  Last ', '001_EMP-001_First_Last_W48Y26.pdf'],
+    ['EMP-001', 'First\nLast', '001_EMP-001_First_Last_W48Y26.pdf'],
+    ['EMP-001', 'A / B: "C"?*<>|\\', '001_EMP-001_A_B_C_W48Y26.pdf'],
+    ['EMP-001', "J. O'Neil-Roy", "001_EMP-001_J._O'Neil-Roy_W48Y26.pdf"],
+    ['EMP-001', 'Zoë Müller', '001_EMP-001_Zoë_Müller_W48Y26.pdf'],
+    ['../EMP001', 'A', '001_..EMP001_A_W48Y26.pdf'],
+  ])('%s, %j -> %s', (code, name, expected) => {
+    expect(formatSlipPdfName(code, name, week)).toBe(expected)
   })
 
-  it('sanitizes special characters from name', () => {
-    const result = formatSlipPdfName('EMP-002', 'Priya.Sharma!')
-    // Name portion (before .pdf) should not contain . or !
-    const namePart = result.replace(/\.pdf$/, '')
-    expect(namePart).not.toMatch(/[.!]/)
-    expect(result).toMatch(/^EMP-002_/)
-    expect(result).toMatch(/\.pdf$/)
+  it.each([
+    ['2026-12-31', 'W53Y26'],
+    ['2027-01-07', 'W01Y27'],
+    ['2027-02-04', 'W05Y27'],
+    ['2026-01-01', 'W01Y26'],
+  ])('the week of %s is %s, the same as the Payment Reference', (iso, tag) => {
+    expect(formatSlipPdfName('E1', 'A', new Date(`${iso}T00:00:00Z`))).toBe(`1_E1_A_${tag}.pdf`)
+    const [year, weekNo] = paymentReference(iso, 'E1').split('-')
+    expect(`W${weekNo}Y${year.slice(2)}`).toBe(tag)
   })
 })
 
@@ -582,7 +619,7 @@ describe('generatePayrollSummaryXlsx', () => {
     expect(cell('A6')).toBe(1)
     expect(cell('B6')).toBe('EMP-001')
     expect(cell('D6')).toBe('9876543210')
-    // WhatsApp numbers aren't stored yet, so the phone number never fills this column
+    // No WhatsApp number: empty, never the phone number
     expect(ws.E6).toBeUndefined()
     expect(cell('F6')).toBe('ACC123456')
     expect(ws.G6).toBeUndefined()
@@ -600,6 +637,35 @@ describe('generatePayrollSummaryXlsx', () => {
     for (const col of 'JKLMN') {
       expect(ws[`${col}7`].f).toBe(`SUM(${col}6:${col}6)`)
     }
+  })
+
+  it('writes the WhatsApp number and the merged bank details as exact text', async () => {
+    const employee = {
+      ...makeRunEmployee().employee,
+      whatsappNumber: '9567031213',
+      bankAccount: '000920170006557012',
+      bankName: 'HDFC Bank',
+      ifscCode: 'HDFC0001234',
+    }
+    const bare = { ...employee, whatsappNumber: ' wa.me/91763096942', bankName: null, ifscCode: null }
+    vi.mocked(prisma.payrollRun.findUnique).mockResolvedValue(
+      makePayrollRun({
+        runEmployees: [{ ...makeRunEmployee(), employee }, { ...makeRunEmployee(), employee: bare }],
+      }) as never,
+    )
+
+    const { buffer } = await generatePayrollSummaryXlsx('run-uuid-1')
+    const ws = XLSX.read(buffer, { type: 'buffer', cellNF: true }).Sheets.Summary
+    expect(ws.E6).toMatchObject({ t: 's', v: '9567031213', z: '@' })
+    expect(ws.F6).toMatchObject({ t: 's', v: 'HDFC Bank, 000920170006557012, HDFC0001234', z: '@' })
+    expect(ws.E7).toMatchObject({ t: 's', v: '91763096942', z: '@' })
+    expect(ws.F7).toMatchObject({ t: 's', v: '000920170006557012', z: '@' })
+    const select = vi.mocked(prisma.payrollRun.findUnique).mock.calls.at(-1)![0] as unknown as {
+      include: { runEmployees: { include: { employee: { select: object } } } }
+    }
+    expect(select.include.runEmployees.include.employee.select).toMatchObject({
+      whatsappNumber: true, bankName: true, bankHolderName: true, bankHolderRelation: true, ifscCode: true,
+    })
   })
 
   it('freezes the title, header rows and the columns through Emp Name', async () => {

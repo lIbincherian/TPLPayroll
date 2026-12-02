@@ -11,8 +11,11 @@ import {
   type SlipAttendanceSource,
 } from '@/features/payroll-reports/types/report.types'
 import { formatPunchesCell, pairsFromStoredPunches } from '@/features/attendance-sync/lib/hours'
-import { paymentReference, toISODate } from '@/features/attendance-sync/lib/week'
+import { isoWeekOf, paymentReference, toISODate } from '@/features/attendance-sync/lib/week'
 import { formatNetPay, isWholeRupees } from '@/features/payroll-generation/lib/format-net-pay'
+import { formatBankDetails, formatWhatsappDigits } from '@/features/payroll-generation/lib/summary-fields'
+
+export { formatBankDetails }
 
 let fontsConfigured = false
 
@@ -71,9 +74,21 @@ export function formatZipFileName(weekStart: Date, weekEnd: Date): string {
   return `payroll_slips_${formatSlipDate(weekStart)}_${formatSlipDate(weekEnd)}.zip`
 }
 
-export function formatSlipPdfName(employeeCode: string, employeeName: string): string {
-  const safeName = employeeName.replace(/[^a-zA-Z0-9\s]/g, '').replace(/\s+/g, '_')
-  return `${employeeCode}_${safeName}.pdf`
+/** Characters Windows, macOS or Linux refuse in a file name, and control characters. */
+const UNSAFE_FILE_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001f\u007f]/g
+
+/**
+ * `<trailing digits>_<emp id>_<full name>_W<week>Y<year>.pdf`, the ISO week and week-year of the payroll
+ * week's start, as in the Payment Reference. An ID without trailing digits gets no prefix.
+ */
+export function formatSlipPdfName(employeeCode: string, employeeName: string, weekStart: Date): string {
+  const code = employeeCode.replace(UNSAFE_FILE_NAME_CHARS, '').trim()
+  const digits = /\d+$/.exec(code)?.[0]
+  // Whitespace first: a tab or line break separates words, it is not a character to drop.
+  const name = employeeName.replace(/\s+/g, ' ').replace(UNSAFE_FILE_NAME_CHARS, '').trim().replace(/\s+/g, '_')
+  const { year, week } = isoWeekOf(toISODate(weekStart))
+  const weekTag = `W${String(week).padStart(2, '0')}Y${String(year).slice(-2)}`
+  return `${[digits, code, name, weekTag].filter(Boolean).join('_')}.pdf`
 }
 
 export function formatCurrencyPdf(amount: number): string {
@@ -239,7 +254,12 @@ export async function generatePayrollSummaryPdf(payrollRunId: string): Promise<{
               designation: true,
               site: true,
               gPay: true,
+              whatsappNumber: true,
               bankAccount: true,
+              bankName: true,
+              bankHolderName: true,
+              bankHolderRelation: true,
+              ifscCode: true,
             },
           },
         },
@@ -301,14 +321,14 @@ export async function generatePayrollSummaryPdf(payrollRunId: string): Promise<{
     { text: 'Payment Reference', style: 'tableHeader' },
   ]
 
-  // WhatsApp numbers aren't stored yet; WhatsApp No., Paid Name and Payment Date stay blank
+  // Paid Name and Payment Date stay blank
   const dataRows = run.runEmployees.map((re, i) => [
     { text: String(i + 1), font: 'Courier', alignment: 'right' },
     { text: re.employee.employeeId, font: 'Courier' },
     { text: re.employee.employeeName, font: 'Helvetica' },
     { text: re.employee.gPay ?? '-', font: 'Courier' },
-    { text: '' },
-    { text: re.employee.bankAccount ?? '-', font: 'Courier' },
+    { text: formatWhatsappDigits(re.employee.whatsappNumber), font: 'Courier' },
+    { text: formatBankDetails(re.employee), font: 'Courier' },
     { text: '' },
     { text: salaryFromStr, font: 'Helvetica' },
     { text: salaryToStr, font: 'Helvetica' },
@@ -350,7 +370,8 @@ export async function generatePayrollSummaryPdf(payrollRunId: string): Promise<{
       {
         table: {
           headerRows: 1,
-          widths: ['auto', 'auto', '*', ...Array(13).fill('auto')],
+          // Bank Acct. has a fixed width: its long text wraps instead of pushing the other columns off the page.
+          widths: ['auto', 'auto', '*', 'auto', 'auto', 120, ...Array(10).fill('auto')],
           body: [headerRow, ...dataRows, totalsRow],
         },
         layout: 'lightHorizontalLines',
@@ -380,7 +401,12 @@ export async function generatePayrollSummaryXlsx(payrollRunId: string): Promise<
               designation: true,
               site: true,
               gPay: true,
+              whatsappNumber: true,
               bankAccount: true,
+              bankName: true,
+              bankHolderName: true,
+              bankHolderRelation: true,
+              ifscCode: true,
             },
           },
         },
@@ -449,15 +475,15 @@ export async function generatePayrollSummaryXlsx(payrollRunId: string): Promise<
     headers,
   ]
 
-  // WhatsApp numbers aren't stored yet; null leaves WhatsApp No., Paid Name and Payment Date as empty cells (no value)
+  // null leaves a missing WhatsApp No., Paid Name and Payment Date as empty cells (no value)
   run.runEmployees.forEach((re, i) => {
     aoa.push([
       i + 1,
       re.employee.employeeId,
       re.employee.employeeName,
       re.employee.gPay || '-',
-      null, // WhatsApp No.
-      re.employee.bankAccount || '-',
+      formatWhatsappDigits(re.employee.whatsappNumber) || null,
+      formatBankDetails(re.employee),
       null, // Paid Name (if diff.)
       salaryFromStr,
       salaryToStr,
@@ -528,6 +554,14 @@ export async function generatePayrollSummaryXlsx(payrollRunId: string): Promise<
   ws[`N${totalRowIdx}`].z = netPayXlsxFormat(
     run.runEmployees.reduce((sum, re) => sum + Number(re.netPayable), 0),
   )
+
+  // Text format, so Excel never turns a phone or account number into a number when the cell is edited.
+  for (let r = startRow; r <= endRow; r++) {
+    for (const col of ['E', 'F']) {
+      const cell = ws[`${col}${r}`]
+      if (cell) cell.z = '@'
+    }
+  }
 
   // Setup merges
   ws['!merges'] = [
@@ -959,7 +993,7 @@ export async function generatePayrollSlipsZip(
   const zip = new JSZip()
   for (const slip of slips) {
     const pdfBuffer = await generatePayrollSlipPdf(slip)
-    const fileName = formatSlipPdfName(slip.employeeCode, slip.employeeName)
+    const fileName = formatSlipPdfName(slip.employeeCode, slip.employeeName, weekStart)
     zip.file(fileName, pdfBuffer)
   }
 

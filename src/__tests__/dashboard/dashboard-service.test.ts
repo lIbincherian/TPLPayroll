@@ -196,7 +196,7 @@ describe('countPendingAdjustmentApprovals', () => {
     // THEN
     expect(result).toBe(5)
     expect(prisma.payrollAdjustmentApplication.count).toHaveBeenCalledWith({
-      where: { approvalStatus: 'PENDING' },
+      where: { approvalStatus: 'PENDING', payrollAdjustment: { status: 'ACTIVE' } },
     })
   })
 

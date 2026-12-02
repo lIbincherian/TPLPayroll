@@ -164,3 +164,25 @@ describe('AdjustmentReviewTable: cancel confirmation focus', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })
+
+describe('AdjustmentReviewTable: overdue instalments (#61)', () => {
+  const overdue = { ...item(1), isOverdue: true, payrollWeekStartDate: new Date('2025-09-04'), payrollWeekEndDate: new Date('2025-09-10') }
+
+  it('labels the row with its original week and sends the week under review with the decision', async () => {
+    renderTable([overdue, item(2)])
+    expect(within(rowOf('Worker 1')).getByText(/Overdue from 4 Sept? 2025 – 10 Sept? 2025/)).toBeTruthy()
+    expect(within(rowOf('Worker 2')).queryByText(/Overdue/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve All' }))
+    await waitFor(() => expect(approve).toHaveBeenCalledTimes(2))
+    expect(approve).toHaveBeenCalledWith('app-1', new Date('2025-10-09'))
+    expect(approve).toHaveBeenCalledWith('app-2')
+  })
+
+  it('skips with the week under review, and shows a refusal', async () => {
+    skip.mockResolvedValue({ ok: false, error: 'Reload the review.' })
+    renderTable([overdue])
+    fireEvent.click(within(rowOf('Worker 1')).getByRole('button', { name: 'Skip' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Reload the review.'))
+    expect(skip).toHaveBeenCalledWith('app-1', new Date('2025-10-09'))
+  })
+})

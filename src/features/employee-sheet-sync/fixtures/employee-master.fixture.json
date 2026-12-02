@@ -1,6 +1,6 @@
 {
   "header": [
-    "Sr.", "Employee ID", "Employee Name", "Designation", "Designation Short", "Salary", "Hourly Rate",
+    "Sr.", "Employee ID", "Employee Name", "Designation", "Designation Short", "Salary (Daily)", "Hourly Rate",
     "Date of Joining", "D.O.B", "Phone", "WhatsApp", "National ID", "Aadhaar Card", "PAN Card",
     "Bank Account No.", "Bank Name", "IFSC Code", "GPay", "Site", "Active", "Date of Resignation",
     "Emergency Contact Name", "Emergency Contact No.", "Photo", "State", "Remarks"
