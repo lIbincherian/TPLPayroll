@@ -68,6 +68,7 @@ import prisma from '@/lib/prisma'
 import {
   formatSlipDate,
   formatZipFileName,
+  formatBankDetails,
   formatSlipPdfName,
   formatCurrencyPdf,
   formatNetPayPdf,
@@ -242,6 +243,27 @@ describe('formatZipFileName', () => {
         new Date('2025-03-12T00:00:00.000Z'),
       ),
     ).toBe('payroll_slips_06Mar_12Mar.zip')
+  })
+})
+
+describe('formatBankDetails', () => {
+  const all = {
+    bankAccount: ' 0009201700065570 ',
+    bankName: 'HDFC Bank',
+    bankHolderName: 'First Last',
+    bankHolderRelation: 'Self',
+    ifscCode: 'HDFC0001234',
+  }
+  const none = { bankAccount: null, bankName: ' ', bankHolderName: '', bankHolderRelation: null, ifscCode: null }
+
+  it.each([
+    [all, '0009201700065570, HDFC Bank, First Last, Self, HDFC0001234'],
+    [{ ...all, bankHolderName: null, bankHolderRelation: '  ' }, '0009201700065570, HDFC Bank, HDFC0001234'],
+    [{ ...none, bankAccount: '123' }, '123'],
+    [{ ...none, ifscCode: 'X' }, 'X'],
+    [none, '-'],
+  ])('%j -> %s', (employee, expected) => {
+    expect(formatBankDetails(employee)).toBe(expected)
   })
 })
 
@@ -582,7 +604,7 @@ describe('generatePayrollSummaryXlsx', () => {
     expect(cell('A6')).toBe(1)
     expect(cell('B6')).toBe('EMP-001')
     expect(cell('D6')).toBe('9876543210')
-    // WhatsApp numbers aren't stored yet, so the phone number never fills this column
+    // No WhatsApp number: empty, never the phone number
     expect(ws.E6).toBeUndefined()
     expect(cell('F6')).toBe('ACC123456')
     expect(ws.G6).toBeUndefined()
@@ -600,6 +622,34 @@ describe('generatePayrollSummaryXlsx', () => {
     for (const col of 'JKLMN') {
       expect(ws[`${col}7`].f).toBe(`SUM(${col}6:${col}6)`)
     }
+  })
+
+  it('writes the WhatsApp number and the merged bank details as exact text', async () => {
+    const employee = {
+      ...makeRunEmployee().employee,
+      whatsappNumber: '9567031213',
+      bankAccount: '000920170006557012',
+      bankName: 'HDFC Bank',
+      ifscCode: 'HDFC0001234',
+    }
+    const bare = { ...employee, bankName: null, ifscCode: null }
+    vi.mocked(prisma.payrollRun.findUnique).mockResolvedValue(
+      makePayrollRun({
+        runEmployees: [{ ...makeRunEmployee(), employee }, { ...makeRunEmployee(), employee: bare }],
+      }) as never,
+    )
+
+    const { buffer } = await generatePayrollSummaryXlsx('run-uuid-1')
+    const ws = XLSX.read(buffer, { type: 'buffer', cellNF: true }).Sheets.Summary
+    expect(ws.E6).toMatchObject({ t: 's', v: '9567031213', z: '@' })
+    expect(ws.F6).toMatchObject({ t: 's', v: '000920170006557012, HDFC Bank, HDFC0001234', z: '@' })
+    expect(ws.F7).toMatchObject({ t: 's', v: '000920170006557012', z: '@' })
+    const select = vi.mocked(prisma.payrollRun.findUnique).mock.calls.at(-1)![0] as unknown as {
+      include: { runEmployees: { include: { employee: { select: object } } } }
+    }
+    expect(select.include.runEmployees.include.employee.select).toMatchObject({
+      whatsappNumber: true, bankName: true, bankHolderName: true, bankHolderRelation: true, ifscCode: true,
+    })
   })
 
   it('freezes the title, header rows and the columns through Emp Name', async () => {
