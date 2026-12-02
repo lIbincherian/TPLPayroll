@@ -3,14 +3,14 @@ import { parseSheet } from '../lib/parser'
 import { SheetSyncError } from '../types/employee-sheet-sync.types'
 import fixture from '../fixtures/employee-master.fixture.json'
 
-const REQ = ['Sr.', 'Employee ID', 'Employee Name', 'Designation', 'Salary', 'Date of Joining']
+const REQ = ['Sr.', 'Employee ID', 'Employee Name', 'Designation', 'Salary (Daily)', 'Date of Joining']
 
 const DEFAULTS: Record<string, string> = {
   'Sr.': '1',
   'Employee ID': 'TPLGOAMSN001',
   'Employee Name': 'A',
   Designation: 'MASON',
-  Salary: '800',
+  'Salary (Daily)': '800',
   'Date of Joining': '01/01/2025',
 }
 
@@ -58,8 +58,18 @@ describe('parseSheet', () => {
     expect(caught).toBeInstanceOf(SheetSyncError)
     expect((caught as SheetSyncError).code).toBe('MISSING_REQUIRED_HEADERS')
     expect((caught as SheetSyncError).detail).toEqual({
-      missing: ['Employee Name', 'Designation', 'Salary', 'Date of Joining'],
+      missing: ['Employee Name', 'Designation', 'Salary (Daily)', 'Date of Joining'],
     })
+  })
+
+  it.each(['Salary', 'Salary (Daily)', ' salary  (DAILY) '])('header %j is the daily wage, stored unchanged', (header) => {
+    const r = parseSheet(sheet(REQ.map((h) => (h === 'Salary (Daily)' ? header : h)), full()))
+    expect(r.rows[0].salary.value).toBe(800)
+  })
+
+  it.each(['Salary (Weekly)', 'Pay'])('header %j is not accepted as the salary', (header) => {
+    const run = () => parseSheet(sheet(REQ.map((h) => (h === 'Salary (Daily)' ? header : h)), full()))
+    expect(run).toThrowError('The sheet is missing required column headers: Salary (Daily).')
   })
 
   it('empty sheet throws EMPTY_SHEET', () => {
@@ -102,13 +112,13 @@ describe('parseSheet', () => {
   })
 
   it.each(['4000/week', '0', '-5', '1,000', ''])('invalid salary %j is a required error with null value', (bad) => {
-    const r = parseSheet(sheet(REQ, full({ Salary: bad })))
+    const r = parseSheet(sheet(REQ, full({ 'Salary (Daily)': bad })))
     expect(r.rows[0].salary.value).toBeNull()
     expect(r.rows[0].requiredErrors.map((e) => e.field)).toContain('salary')
   })
 
   it('decimal salary 833.34 is kept', () => {
-    expect(parseSheet(sheet(REQ, full({ Salary: '833.34' }))).rows[0].salary.value).toBe(833.34)
+    expect(parseSheet(sheet(REQ, full({ 'Salary (Daily)': '833.34' }))).rows[0].salary.value).toBe(833.34)
   })
 
   it('invalid required date is a required error and a field warning, and not in fields', () => {

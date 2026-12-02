@@ -27,7 +27,8 @@ export interface ColumnDef {
 export const COLUMNS: ColumnDef[] = [
   { header: 'Sr.', target: { kind: 'sr' } },
   { header: 'Employee ID', target: { kind: 'employeeId' } },
-  { header: 'Salary', target: { kind: 'salary' } },
+  // Daily amounts. 'Salary (Weekly)' is deliberately not an alias: a weekly amount read as daily would overpay new hires.
+  { header: 'Salary (Daily)', target: { kind: 'salary' }, aliases: ['Salary'] },
   { header: 'Active', target: { kind: 'active' } },
   { header: 'Employee Name', target: { kind: 'text', field: 'employeeName' } },
   { header: 'Designation', target: { kind: 'text', field: 'designation' } },
@@ -76,7 +77,7 @@ export const REQUIRED_HEADERS = [
   'Employee ID',
   'Employee Name',
   'Designation',
-  'Salary',
+  'Salary (Daily)',
   'Date of Joining',
 ] as const
 

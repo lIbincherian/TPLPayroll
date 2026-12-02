@@ -62,7 +62,7 @@ export const SKIP_REASON_TEXT: Record<SkipReason, string> = {
   AMBIGUOUS_APP_MATCH: 'The number matches more than one employee in the app',
   NEW_EMPLOYEE_ID_INVALID: 'New employee has no valid Employee ID (check the designation lookup in the sheet)',
   NEW_SR_ID_MISMATCH: "Sr. and the Employee ID's digits disagree",
-  NEW_REQUIRED_INVALID: 'New employee is missing a valid name, designation, salary or joining date',
+  NEW_REQUIRED_INVALID: 'New employee is missing a valid name, designation, Salary (Daily) or joining date',
   EXISTING_REQUIRED_INVALID: 'Name or designation is blank, so the employee was left unchanged',
   NEW_EMPLOYEE_ID_TAKEN: 'That Employee ID already exists in the app',
 }
@@ -77,8 +77,8 @@ export function describeWarning(warning: RowWarning): string {
   switch (warning.kind) {
     case 'SALARY_MISMATCH':
       return warning.app === null
-        ? `Sheet salary ₹${warning.sheet}, the app has no current wage. Not changed.`
-        : `Sheet salary ₹${warning.sheet}, app wage ₹${warning.app}. Not changed.`
+        ? `Sheet Salary (Daily) ₹${warning.sheet}, the app has no current wage. Not changed.`
+        : `Sheet Salary (Daily) ₹${warning.sheet}, app wage ₹${warning.app}. Not changed.`
     case 'STATUS_MISMATCH':
       return `Sheet says ${warning.sheet ? 'Active' : 'Inactive'}, the app says ${warning.app ? 'Active' : 'Inactive'}. Not changed.`
     case 'FIELD':

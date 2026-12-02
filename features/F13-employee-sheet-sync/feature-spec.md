@@ -136,16 +136,16 @@ A one-way sync from the Employee Master List tab into the app. It runs nightly a
 **Value parsing**
 - `X`, `Y`, `#N/A` (and other `#…` formula errors), empty and whitespace-only values are treated as null.
 - Dates are day first only: `DD/MM/YYYY`, `DD/MM/YY` (20YY), `DD-MM-YYYY`, `D Month YYYY`. Stored at UTC midnight.
-- Salary must be a plain positive number; decimals are allowed.
+- Salary is the daily wage, stored unchanged. It must be a plain positive number; decimals are allowed.
 - Identifier-like fields are text: surrounding quotes and whitespace are trimmed and leading zeros kept.
 - WhatsApp has the `wa.me/` and `91` country prefix stripped down to the 10-digit number when it matches that pattern; otherwise it is stored as given.
 - Active is `Active` or `Inactive` (case-insensitive); blank means Active, and anything else is a field warning.
 
 **Column mapping (sheet header → Employee field)**
-- **Existing fields:** Employee ID → employeeId (create only), Employee Name, Designation, Designation Short, Date of Joining, National ID, Aadhaar Card → aadhaarId, Police Verification ID, Phone, D.O.B, Health Card, GPay, Bank Account No., Date of Resignation, Site, Active (create only), Salary (create only).
+- **Existing fields:** Employee ID → employeeId (create only), Employee Name, Designation, Designation Short, Date of Joining, National ID, Aadhaar Card → aadhaarId, Police Verification ID, Phone, D.O.B, Health Card, GPay, Bank Account No., Date of Resignation, Site, Active (create only), Salary (Daily) (create only).
 - **New nullable text fields:** Photo → photoUrl, Aadhar Card Photo → aadhaarPhotoUrl, PAN Card → panNumber, PAN Card Photo → panPhotoUrl, WhatsApp → whatsappNumber, GPay Name, GPay Relation, Bank Name, Bank Holder Name, Bank Holder Relation, IFSC Code, Passbook Photo → passbookPhotoUrl, Height, Blood Group, Emergency Contact Name / No. / Relation, Home Address (Aadhar) → homeAddress, State → homeState, Language, Relatives on Site? → relativesOnSite, Room No. & Bldg No. → roomNumber, Distinctive Features, Other Skills, Remarks.
 - **Not stored:** Sr. (match key only), Leave (1)/(2), Return (1)/(2), Days Since Last Return, Months Since Last Return, Days Worked at TPL, Age, Hourly Rate, No. of Leaves Taken.
-- **Required headers:** Sr., Employee ID, Employee Name, Designation, Salary, Date of Joining. A missing required header fails the whole run. Other headers that are missing are treated as absent: their fields are not written.
+- **Required headers:** Sr., Employee ID, Employee Name, Designation, Salary (Daily), Date of Joining. Plain `Salary` is also accepted as the daily wage; `Salary (Weekly)` is not and fails the run. A missing required header fails the whole run. Other headers that are missing are treated as absent: their fields are not written.
 
 **Schema changes (one additive migration)**
 - The new nullable text columns on `Employee` listed above.
