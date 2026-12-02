@@ -101,7 +101,8 @@ export interface CreateRevisionResult {
 
 // ─── Revised employee row (with diff) ─────────────────────────────────────────
 
-export interface RevisedEmployeeRow extends EmployeePayrollRow {
+/** The summary-screen-only fields (WhatsApp, merged bank details) aren't part of a correction preview. */
+export interface RevisedEmployeeRow extends Omit<EmployeePayrollRow, 'whatsappNumber' | 'bankDetails'> {
   previousNetPayable: number | null
   previousRegularPay: number | null
   previousOvertimePay: number | null

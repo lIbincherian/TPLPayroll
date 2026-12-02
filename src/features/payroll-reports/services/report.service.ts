@@ -13,6 +13,9 @@ import {
 import { formatPunchesCell, pairsFromStoredPunches } from '@/features/attendance-sync/lib/hours'
 import { isoWeekOf, paymentReference, toISODate } from '@/features/attendance-sync/lib/week'
 import { formatNetPay, isWholeRupees } from '@/features/payroll-generation/lib/format-net-pay'
+import { formatBankDetails, formatWhatsappDigits } from '@/features/payroll-generation/lib/summary-fields'
+
+export { formatBankDetails }
 
 let fontsConfigured = false
 
@@ -86,27 +89,6 @@ export function formatSlipPdfName(employeeCode: string, employeeName: string, we
   const { year, week } = isoWeekOf(toISODate(weekStart))
   const weekTag = `W${String(week).padStart(2, '0')}Y${String(year).slice(-2)}`
   return `${[digits, code, name, weekTag].filter(Boolean).join('_')}.pdf`
-}
-
-/**
- * The summary's `Bank Acct.` cell: account number, bank, holder, relation and IFSC joined with ", ".
- * Blank values are left out; "-" when there are none.
- */
-export function formatBankDetails(employee: {
-  bankAccount?: string | null
-  bankName?: string | null
-  bankHolderName?: string | null
-  bankHolderRelation?: string | null
-  ifscCode?: string | null
-}): string {
-  const values = [
-    employee.bankAccount,
-    employee.bankName,
-    employee.bankHolderName,
-    employee.bankHolderRelation,
-    employee.ifscCode,
-  ]
-  return values.map((value) => value?.trim()).filter(Boolean).join(', ') || '-'
 }
 
 export function formatCurrencyPdf(amount: number): string {
@@ -345,7 +327,7 @@ export async function generatePayrollSummaryPdf(payrollRunId: string): Promise<{
     { text: re.employee.employeeId, font: 'Courier' },
     { text: re.employee.employeeName, font: 'Helvetica' },
     { text: re.employee.gPay ?? '-', font: 'Courier' },
-    { text: re.employee.whatsappNumber?.trim() ?? '', font: 'Courier' },
+    { text: formatWhatsappDigits(re.employee.whatsappNumber), font: 'Courier' },
     { text: formatBankDetails(re.employee), font: 'Courier' },
     { text: '' },
     { text: salaryFromStr, font: 'Helvetica' },
@@ -500,7 +482,7 @@ export async function generatePayrollSummaryXlsx(payrollRunId: string): Promise<
       re.employee.employeeId,
       re.employee.employeeName,
       re.employee.gPay || '-',
-      re.employee.whatsappNumber?.trim() || null,
+      formatWhatsappDigits(re.employee.whatsappNumber) || null,
       formatBankDetails(re.employee),
       null, // Paid Name (if diff.)
       salaryFromStr,

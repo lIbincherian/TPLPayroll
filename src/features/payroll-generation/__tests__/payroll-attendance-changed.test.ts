@@ -72,7 +72,7 @@ function summary(overrides: Partial<PayrollSummary> = {}): PayrollSummary {
         designationShort: null,
         site: null,
         gPay: null,
-        bankAccount: null,
+        bankAccount: null, whatsappNumber: '', bankDetails: '-',
         weeklySalaryUsed: 2500,
         hourlyRateUsed: 62.5,
         regularHours: 8,

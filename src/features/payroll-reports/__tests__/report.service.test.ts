@@ -258,8 +258,8 @@ describe('formatBankDetails', () => {
   const none = { bankAccount: null, bankName: ' ', bankHolderName: '', bankHolderRelation: null, ifscCode: null }
 
   it.each([
-    [all, '0009201700065570, HDFC Bank, First Last, Self, HDFC0001234'],
-    [{ ...all, bankHolderName: null, bankHolderRelation: '  ' }, '0009201700065570, HDFC Bank, HDFC0001234'],
+    [all, 'HDFC Bank, 0009201700065570, HDFC0001234, First Last, Self'],
+    [{ ...all, bankHolderName: null, bankHolderRelation: '  ' }, 'HDFC Bank, 0009201700065570, HDFC0001234'],
     [{ ...none, bankAccount: '123' }, '123'],
     [{ ...none, ifscCode: 'X' }, 'X'],
     [none, '-'],
@@ -647,7 +647,7 @@ describe('generatePayrollSummaryXlsx', () => {
       bankName: 'HDFC Bank',
       ifscCode: 'HDFC0001234',
     }
-    const bare = { ...employee, bankName: null, ifscCode: null }
+    const bare = { ...employee, whatsappNumber: ' wa.me/91763096942', bankName: null, ifscCode: null }
     vi.mocked(prisma.payrollRun.findUnique).mockResolvedValue(
       makePayrollRun({
         runEmployees: [{ ...makeRunEmployee(), employee }, { ...makeRunEmployee(), employee: bare }],
@@ -657,7 +657,8 @@ describe('generatePayrollSummaryXlsx', () => {
     const { buffer } = await generatePayrollSummaryXlsx('run-uuid-1')
     const ws = XLSX.read(buffer, { type: 'buffer', cellNF: true }).Sheets.Summary
     expect(ws.E6).toMatchObject({ t: 's', v: '9567031213', z: '@' })
-    expect(ws.F6).toMatchObject({ t: 's', v: '000920170006557012, HDFC Bank, HDFC0001234', z: '@' })
+    expect(ws.F6).toMatchObject({ t: 's', v: 'HDFC Bank, 000920170006557012, HDFC0001234', z: '@' })
+    expect(ws.E7).toMatchObject({ t: 's', v: '91763096942', z: '@' })
     expect(ws.F7).toMatchObject({ t: 's', v: '000920170006557012', z: '@' })
     const select = vi.mocked(prisma.payrollRun.findUnique).mock.calls.at(-1)![0] as unknown as {
       include: { runEmployees: { include: { employee: { select: object } } } }

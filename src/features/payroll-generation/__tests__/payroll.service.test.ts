@@ -192,7 +192,7 @@ function makeSummary(overrides: Partial<PayrollSummary> = {}): PayrollSummary {
         designationShort: null,
         site: null,
         gPay: null,
-        bankAccount: null,
+        bankAccount: null, whatsappNumber: '', bankDetails: '-',
         weeklySalaryUsed: 2500,
         hourlyRateUsed: 62.5,
         regularHours: 46,
@@ -788,6 +788,30 @@ describe('calculatePayroll', () => {
     expect(summary.totals.totalOvertimeHours).toBe(1.25)
   })
 
+  it('fills the WhatsApp digits and the merged bank details the summary downloads show', async () => {
+    vi.mocked(prisma.attendanceUpload.findFirst).mockResolvedValue(makeUpload())
+    const record = makeRecordWithEmployee({ id: 'r1', employeeDbId: 'emp-1', code: 'TPLGOAHLP207', date: '2025-03-06', regular: 8 })
+    vi.mocked(prisma.attendanceRecord.findMany).mockResolvedValue([
+      {
+        ...record,
+        employee: {
+          ...record.employee,
+          whatsappNumber: ' wa.me/91763096942',
+          bankAccount: '123',
+          bankName: 'SBI',
+          ifscCode: 'SBIN0001',
+          bankHolderName: 'Asha',
+          bankHolderRelation: 'Wife',
+        },
+      },
+    ] as never)
+
+    const summary = await calculatePayroll(WEEK_START, WEEK_END)
+
+    expect(summary.employees[0].whatsappNumber).toBe('91763096942')
+    expect(summary.employees[0].bankDetails).toBe('SBI, 123, SBIN0001, Asha, Wife')
+  })
+
   it('rounds each row to the whole rupee and totals the rounded rows', async () => {
     // Each row's gross is 10.50 → 11. The rows sum to 33; rounding the unrounded 31.50 would give 32.
     vi.mocked(prisma.attendanceUpload.findFirst).mockResolvedValue(makeUpload())
@@ -972,7 +996,7 @@ describe('approvePayroll', () => {
         designationShort: null,
         site: null,
         gPay: null,
-        bankAccount: null,
+        bankAccount: null, whatsappNumber: '', bankDetails: '-',
         weeklySalaryUsed: 3200,
         hourlyRateUsed: 80,
         regularHours: 46,

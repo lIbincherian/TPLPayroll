@@ -93,11 +93,10 @@ function EmployeeRow({
         <span className={CODE}>{row.gPay?.trim() || '—'}</span>
       </td>
       <td className={CELL}>
-        {/* WhatsApp numbers aren't stored yet */}
-        <span className={CODE}>—</span>
+        <span className={CODE}>{row.whatsappNumber || '—'}</span>
       </td>
       <td className={CELL}>
-        <span className={CODE}>{row.bankAccount?.trim() || '—'}</span>
+        <span className={CODE}>{row.bankDetails === '-' ? '—' : row.bankDetails}</span>
       </td>
       <td className={CELL} />
       <td className={CELL}>

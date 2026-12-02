@@ -42,6 +42,10 @@ export interface EmployeePayrollRow {
   site: string | null
   gPay: string | null
   bankAccount: string | null
+  /** Digits only; '' when the employee has none. */
+  whatsappNumber: string
+  /** The merged Bank Acct. text, as in the summary downloads ('-' when blank). */
+  bankDetails: string
   weeklySalaryUsed: number
   hourlyRateUsed: number
   regularHours: number
