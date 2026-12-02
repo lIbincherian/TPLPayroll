@@ -1536,14 +1536,14 @@ describe('Deduplication and Snowball Prevention', () => {
     expect(results[0].applicationId).toBe('app-uuid-1')
   })
 
-  it('getAdjustmentsForWeekReview never offers an application of a CANCELLED adjustment', async () => {
+  it('getAdjustmentsForWeekReview offers only applications of ACTIVE adjustments, up to this week', async () => {
     vi.mocked(prisma.payrollAdjustmentApplication.findMany).mockResolvedValue([] as never)
 
     await getAdjustmentsForWeekReview(new Date('2025-03-06'))
 
     expect(prisma.payrollAdjustmentApplication.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ approvalStatus: 'PENDING', payrollAdjustment: { status: { not: 'CANCELLED' } } }),
+        where: expect.objectContaining({ approvalStatus: 'PENDING', payrollWeekStartDate: { lte: new Date('2025-03-06') }, payrollAdjustment: { status: 'ACTIVE' } }),
       }),
     )
   })

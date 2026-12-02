@@ -12,6 +12,7 @@ import {
 } from '@/features/payroll-generation/types/payroll.types'
 import type { WeeklyReviewItem } from '@/features/payroll-adjustments/types/adjustment.types'
 import {
+  findOverdueOfLeftOut,
   getAdjustmentsForWeekReview,
   skipAdjustmentApplication,
 } from '@/features/payroll-adjustments/services/adjustment.service'
@@ -409,15 +410,27 @@ export async function approvePayroll(summary: PayrollSummary): Promise<ApprovePa
           where: {
             payrollWeekStartDate: weekStart,
             payrollRunId: null,
-            approvalStatus: { in: ['PENDING', 'APPROVED'] },
             employeeId: { notIn: includedIds },
-            payrollAdjustment: { status: { not: 'CANCELLED' } },
+            // A PENDING row of a completed adjustment is a leftover: nothing to carry.
+            OR: [
+              { approvalStatus: 'APPROVED', payrollAdjustment: { status: { not: 'CANCELLED' } } },
+              { approvalStatus: 'PENDING', payrollAdjustment: { status: 'ACTIVE' } },
+            ],
           },
-          select: { id: true },
+          select: { id: true, payrollAdjustmentId: true },
           orderBy: [{ payrollAdjustmentId: 'asc' }, { id: 'asc' }],
         })
-        for (const application of leftOutApplications) {
-          await skipAdjustmentApplication(application.id, tx)
+        // An overdue instalment of a left-out employee is moved to this week and carried on from it.
+        const overdue = await findOverdueOfLeftOut(tx, weekStart, includedIds)
+        const toCarry = [
+          ...leftOutApplications.map((application) => ({ ...application, moveTo: undefined })),
+          ...overdue.map((application) => ({ ...application, moveTo: weekStart })),
+        ].sort((a, b) =>
+          a.payrollAdjustmentId < b.payrollAdjustmentId ? -1 : a.payrollAdjustmentId > b.payrollAdjustmentId ? 1 : 0,
+        )
+        for (const application of toCarry) {
+          if (application.moveTo) await skipAdjustmentApplication(application.id, tx, application.moveTo)
+          else await skipAdjustmentApplication(application.id, tx)
         }
 
         await tx.payrollRun.create({

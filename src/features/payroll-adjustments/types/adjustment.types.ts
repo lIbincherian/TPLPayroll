@@ -69,6 +69,8 @@ export interface AdjustmentListItem {
   startPayrollWeekStartDate: Date
   startPayrollWeekEndDate: Date
   createdAt: Date
+  /** ACTIVE and recurring, with no instalment for the week being run or a later one. */
+  missingInstalment?: boolean
 }
 
 export interface PaginatedAdjustmentList {
@@ -119,6 +121,8 @@ export interface AdjustmentDetailRecord {
   recurrenceEndType: RecurrenceEndType | null
   skippedCarryForwardCount: number
   createdAt: Date
+  /** ACTIVE and recurring, with no instalment for the week being run or a later one. */
+  missingInstalment?: boolean
   applications: AdjustmentApplicationRecord[]
 }
 
@@ -138,6 +142,8 @@ export interface WeeklyReviewItem {
   approvalStatus: ApprovalStatus
   payrollWeekStartDate: Date
   payrollWeekEndDate: Date
+  /** From an earlier week (its dates above) that was never run; deciding it moves it to the week under review. */
+  isOverdue?: boolean
 }
 
 // ─── Service errors ───────────────────────────────────────────────────────────

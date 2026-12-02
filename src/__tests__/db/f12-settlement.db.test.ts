@@ -970,7 +970,7 @@ describe.skipIf(!enabled)('F12 settlement redesign (real database)', { timeout: 
 
       await expect(correction.approveRevision(d.revisionId)).rejects.toMatchObject({ code: 'REVISION_STALE', message: STALE })
 
-      expect(lockSpy).toHaveBeenCalledWith(expect.anything(), [run.adjustmentId])
+      expect(lockSpy).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([run.adjustmentId]))
       expect(await runOf(run.payrollRunId)).toMatchObject({ status: 'APPROVED', currentRevisionNumber: 1 })
       expect((await draftOf(run.payrollRunId))?.id).toBe(d.revisionId)
       expect(await app(run.applicationId)).toMatchObject({ appliedAmount: 50 })

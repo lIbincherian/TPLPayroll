@@ -116,7 +116,7 @@ describe('amountToApply', () => {
 // ─── The weekly review: approve ──────────────────────────────────────────────
 
 describe('approveAdjustmentApplication (the weekly review)', () => {
-  it('TOTAL_BALANCE 2000 at 500: applied 500, 1500 left, ACTIVE, no next application', async () => {
+  it('TOTAL_BALANCE 2000 at 500: applied 500, 1500 left, ACTIVE, the next instalment scheduled', async () => {
     seed(totalBalance(2000), [app()])
 
     const result = await approveAdjustmentApplication('app-1')
@@ -125,7 +125,8 @@ describe('approveAdjustmentApplication (the weekly review)', () => {
     expect(result.appliedAt).toBeInstanceOf(Date)
     expect(appRow()).toMatchObject({ approvalStatus: 'APPROVED', appliedAmount: 500, carriedForwardToPayrollWeekStartDate: null })
     expect(adjRow()).toMatchObject({ remainingBalance: 1500, status: 'ACTIVE' })
-    expect(db.rows('payrollAdjustmentApplication')).toHaveLength(1)
+    expect(nextWeek()).toHaveLength(1)
+    expect(nextWeek()[0]).toMatchObject({ approvalStatus: 'PENDING', appliedAmount: 500 })
   })
 
   it('the 70/50 cap: 50 left at 70 a week applies 50, nothing left, COMPLETED', async () => {
@@ -195,7 +196,9 @@ describe('approveAdjustmentApplication (the weekly review)', () => {
     await approveAdjustmentApplication('app-1')
 
     expect(appRow()).toMatchObject({ approvalStatus: 'APPROVED', carriedForwardToPayrollWeekStartDate: null, appliedAmount: 500 })
-    expect(nextWeek()).toHaveLength(0)
+    // the carry-forward is replaced by the next instalment
+    expect(nextWeek()).toHaveLength(1)
+    expect(nextWeek()[0].id).not.toBe('app-next')
     expect(adjRow()).toMatchObject({ remainingBalance: 1500, skippedCarryForwardCount: 1 })
   })
 
@@ -278,7 +281,7 @@ describe('skipAdjustmentApplication (the weekly review)', () => {
     await approveAdjustmentApplication('app-1')
 
     expect(adjRow()).toMatchObject({ remainingBalance: 1500, status: 'ACTIVE' })
-    expect(nextWeek()).toHaveLength(0) // the approval took the carry-forward back
+    expect(nextWeek()).toHaveLength(1) // the carry-forward taken back, the next instalment scheduled
   })
 
   it('refuses an application that is already skipped, and one that does not exist', async () => {

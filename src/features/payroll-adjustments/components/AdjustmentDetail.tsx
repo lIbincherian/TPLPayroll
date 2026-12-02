@@ -213,6 +213,17 @@ export function AdjustmentDetail({ adjustment: adj }: Props) {
         </div>
       )}
 
+      {adj.missingInstalment && (
+        <div role="note" className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+          <Warning size={16} className="shrink-0 text-amber-600" />
+          <p className="text-sm text-amber-800">
+            {adj.applications.some((a) => a.approvalStatus === 'PENDING')
+              ? 'No instalment is scheduled for the current payroll week or later. The overdue one is offered in the next payroll that includes this employee.'
+              : 'No instalment is scheduled, so this adjustment will not be offered in any payroll.'}
+          </p>
+        </div>
+      )}
+
       {/* ── Delete confirmation dialog ────────────────────────────────────── */}
       {showDeleteConfirm && (
         <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 space-y-3">

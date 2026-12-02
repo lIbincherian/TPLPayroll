@@ -68,24 +68,34 @@ export function AdjustmentReviewTable({ items, weekStartDate, weekEndDate, onCom
 
   const allActioned = items.length > 0 && items.every((item) => decisions[item.applicationId] != null)
 
-  const handleApprove = (applicationId: string) => {
+  const handleApprove = ({ applicationId, isOverdue }: WeeklyReviewItem) => {
     setPending((p) => ({ ...p, [applicationId]: true }))
+    setErrors((e) => ({ ...e, [applicationId]: '' }))
     startTransition(async () => {
-      const result = await approveAdjustmentApplicationAction(applicationId)
+      const result = await (isOverdue
+        ? approveAdjustmentApplicationAction(applicationId, weekStartDate)
+        : approveAdjustmentApplicationAction(applicationId))
       setPending((p) => ({ ...p, [applicationId]: false }))
       if (result.ok) {
         setDecisions((d) => ({ ...d, [applicationId]: 'APPROVED' }))
+      } else {
+        setErrors((e) => ({ ...e, [applicationId]: result.error }))
       }
     })
   }
 
-  const handleSkip = (applicationId: string) => {
+  const handleSkip = ({ applicationId, isOverdue }: WeeklyReviewItem) => {
     setPending((p) => ({ ...p, [applicationId]: true }))
+    setErrors((e) => ({ ...e, [applicationId]: '' }))
     startTransition(async () => {
-      const result = await skipAdjustmentApplicationAction(applicationId)
+      const result = await (isOverdue
+        ? skipAdjustmentApplicationAction(applicationId, weekStartDate)
+        : skipAdjustmentApplicationAction(applicationId))
       setPending((p) => ({ ...p, [applicationId]: false }))
       if (result.ok) {
         setDecisions((d) => ({ ...d, [applicationId]: 'SKIPPED' }))
+      } else {
+        setErrors((e) => ({ ...e, [applicationId]: result.error }))
       }
     })
   }
@@ -110,13 +120,13 @@ export function AdjustmentReviewTable({ items, weekStartDate, weekEndDate, onCom
   const handleApproveAll = () => {
     items
       .filter((item) => isOpen(item.applicationId))
-      .forEach((item) => handleApprove(item.applicationId))
+      .forEach((item) => handleApprove(item))
   }
 
   const handleSkipAll = () => {
     items
       .filter((item) => isOpen(item.applicationId))
-      .forEach((item) => handleSkip(item.applicationId))
+      .forEach((item) => handleSkip(item))
   }
 
   return (
@@ -237,6 +247,12 @@ export function AdjustmentReviewTable({ items, weekStartDate, weekEndDate, onCom
                         <span className={`text-sm ${isMuted ? 'text-zinc-500' : 'text-zinc-600'}`}>
                           {item.reason}
                         </span>
+                        {item.isOverdue && (
+                          <p className="mt-1 text-xs font-medium text-amber-700">
+                            Overdue from {formatWeek(item.payrollWeekStartDate)} –{' '}
+                            {formatWeek(item.payrollWeekEndDate)}
+                          </p>
+                        )}
                       </td>
 
                       {/* Action buttons */}
@@ -247,7 +263,7 @@ export function AdjustmentReviewTable({ items, weekStartDate, weekEndDate, onCom
                               <button
                                 type="button"
                                 disabled={isLoading}
-                                onClick={() => handleApprove(item.applicationId)}
+                                onClick={() => handleApprove(item)}
                                 aria-label="Approve"
                                 className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-emerald-50 hover:text-emerald-600 active:scale-[0.98] disabled:opacity-40"
                               >
@@ -256,7 +272,7 @@ export function AdjustmentReviewTable({ items, weekStartDate, weekEndDate, onCom
                               <button
                                 type="button"
                                 disabled={isLoading}
-                                onClick={() => handleSkip(item.applicationId)}
+                                onClick={() => handleSkip(item)}
                                 aria-label="Skip"
                                 className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600 active:scale-[0.98] disabled:opacity-40"
                               >

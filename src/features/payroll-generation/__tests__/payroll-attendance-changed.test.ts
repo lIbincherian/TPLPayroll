@@ -18,6 +18,7 @@ vi.mock('@/lib/prisma', () => ({
   },
 }))
 vi.mock('@/features/payroll-adjustments/services/adjustment.service', () => ({
+  findOverdueOfLeftOut: vi.fn(async () => []),
   getAdjustmentsForWeekReview: vi.fn(),
   skipAdjustmentApplication: vi.fn(),
 }))
