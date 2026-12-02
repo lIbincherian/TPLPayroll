@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { paymentReference } from '@/features/attendance-sync/lib/week'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createRequire } from 'node:module'
 
@@ -268,17 +269,31 @@ describe('formatBankDetails', () => {
 })
 
 describe('formatSlipPdfName', () => {
-  it('replaces spaces with underscores', () => {
-    expect(formatSlipPdfName('EMP-001', 'Ravi Kumar')).toBe('EMP-001_Ravi_Kumar.pdf')
+  const week = new Date('2026-11-26T00:00:00Z')
+
+  it.each([
+    ['TPLGOAXXX101', 'First Last', '101_TPLGOAXXX101_First_Last_W48Y26.pdf'],
+    ['TPLGOAMSN032', 'First Last', '032_TPLGOAMSN032_First_Last_W48Y26.pdf'],
+    ['TPLGOAXXX', 'First Last', 'TPLGOAXXX_First_Last_W48Y26.pdf'],
+    ['EMP-001', '  First \t  Last ', '001_EMP-001_First_Last_W48Y26.pdf'],
+    ['EMP-001', 'First\nLast', '001_EMP-001_First_Last_W48Y26.pdf'],
+    ['EMP-001', 'A / B: "C"?*<>|\\', '001_EMP-001_A_B_C_W48Y26.pdf'],
+    ['EMP-001', "J. O'Neil-Roy", "001_EMP-001_J._O'Neil-Roy_W48Y26.pdf"],
+    ['EMP-001', 'Zoë Müller', '001_EMP-001_Zoë_Müller_W48Y26.pdf'],
+    ['../EMP001', 'A', '001_..EMP001_A_W48Y26.pdf'],
+  ])('%s, %j -> %s', (code, name, expected) => {
+    expect(formatSlipPdfName(code, name, week)).toBe(expected)
   })
 
-  it('sanitizes special characters from name', () => {
-    const result = formatSlipPdfName('EMP-002', 'Priya.Sharma!')
-    // Name portion (before .pdf) should not contain . or !
-    const namePart = result.replace(/\.pdf$/, '')
-    expect(namePart).not.toMatch(/[.!]/)
-    expect(result).toMatch(/^EMP-002_/)
-    expect(result).toMatch(/\.pdf$/)
+  it.each([
+    ['2026-12-31', 'W53Y26'],
+    ['2027-01-07', 'W01Y27'],
+    ['2027-02-04', 'W05Y27'],
+    ['2026-01-01', 'W01Y26'],
+  ])('the week of %s is %s, the same as the Payment Reference', (iso, tag) => {
+    expect(formatSlipPdfName('E1', 'A', new Date(`${iso}T00:00:00Z`))).toBe(`1_E1_A_${tag}.pdf`)
+    const [year, weekNo] = paymentReference(iso, 'E1').split('-')
+    expect(`W${weekNo}Y${year.slice(2)}`).toBe(tag)
   })
 })
 
