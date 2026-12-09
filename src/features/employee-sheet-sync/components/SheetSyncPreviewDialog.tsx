@@ -10,6 +10,7 @@ import {
   FIELD_LABELS,
   MASKED_IN_PREVIEW,
   describeSkip,
+  describeWageChange,
   describeWarning,
   plural,
 } from '../lib/labels'
@@ -85,6 +86,20 @@ function Section({
   )
 }
 
+function WageChangeLine({ wage }: { wage: NonNullable<SyncReport['updates'][number]['wage']> }) {
+  const text = describeWageChange(wage)
+  return (
+    <li className="flex flex-wrap items-baseline gap-x-2 text-xs" data-testid="sheet-sync-wage-change">
+      <span className="w-40 shrink-0 text-zinc-500">Daily wage</span>
+      <span className="text-zinc-600">
+        <span className="font-mono tabular-nums">{text.old}</span> <span aria-label="changes to">→</span>{' '}
+        <span className="font-mono font-medium tabular-nums text-zinc-900">{text.new}</span>{' '}
+        <span className="text-zinc-500">{text.from}</span>
+      </span>
+    </li>
+  )
+}
+
 function PlanSections({ plan }: { plan: SyncReport }) {
   return (
     <div>
@@ -101,7 +116,7 @@ function PlanSections({ plan }: { plan: SyncReport }) {
         </ul>
       </Section>
 
-      <Section id="updates" title="Field changes" count={plan.updates.length} defaultOpen={plan.creates.length === 0}>
+      <Section id="updates" title="Changes" count={plan.updates.length} defaultOpen={plan.creates.length === 0}>
         <ul className="space-y-3">
           {plan.updates.map((u) => (
             <li key={u.employeeDbId} className="px-1 text-sm">
@@ -118,6 +133,7 @@ function PlanSections({ plan }: { plan: SyncReport }) {
                     </span>
                   </li>
                 ))}
+                {u.wage && <WageChangeLine wage={u.wage} />}
               </ul>
             </li>
           ))}

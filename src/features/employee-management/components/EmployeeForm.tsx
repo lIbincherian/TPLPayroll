@@ -375,7 +375,8 @@ export function EmployeeForm({
           <Lock size={16} className="mt-0.5 shrink-0 text-zinc-500" aria-hidden />
           <p className="text-sm text-zinc-700">
             <span className="font-medium text-zinc-900">Managed in the Employee Master sheet.</span> The read-only fields
-            change there and reach the app on the next sync. Daily wage and status can still be edited here.
+            change there and reach the app on the next sync. A new daily wage applies from the start of the current pay
+            week. Status can still be edited here.
           </p>
         </div>
       )}
@@ -511,6 +512,7 @@ export function EmployeeForm({
             <FieldWrapper label="Daily Wage (₹)" required error={errors.salary?.message}>
               <input
                 {...register('salary', { required: 'Daily wage is required' })}
+                {...sheetOwnedProps}
                 aria-label="Daily Wage (₹)"
                 type="number"
                 step="0.01"

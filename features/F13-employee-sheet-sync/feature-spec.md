@@ -35,27 +35,27 @@ When onboarding is late or forgotten, new joiners are missing in the weekly atte
 A one-way sync from the Employee Master List tab into the app. It runs nightly and on demand, and is temporary: it stays on until the team moves to the app, then is switched off with one setting.
 
 - **Onboarding happens in the sheet.** A new row with a valid Employee ID, name, designation, salary and joining date becomes a new employee in the app. The sheet's salary becomes the first wage, effective from the joining date.
+- **The sheet owns salary** (changed by issue #70; F13 first made the app the owner). When the sheet's Salary (Daily) differs from an existing employee's open wage, the sync applies the sheet value from the start of the current pay week (the Thursday of the IST payroll week the sync runs in). The older open wage row is closed the day before; an open row that already starts on or after that Thursday has its amount replaced instead. A blank or unreadable salary never changes a wage (a field warning explains), and an approved week is never touched.
 - **After creation, the app owns:**
-  - **Salary and wage history.** Wage changes happen only in the app, where someone picks the effective date.
   - **Active/Inactive.** Attendance approval and app actions decide it.
   - **The Employee ID**, which never changes after creation.
 
-  If the sheet disagrees on salary or status, the sync shows a warning and changes nothing.
+  If the sheet disagrees on status, the sync shows a warning and changes nothing.
 - **The sheet owns every other profile field.** Each sync overwrites it in the app, and an empty cell clears the app value. While the sync is on, these fields are read-only in the app, labelled "Managed in the Employee Master sheet".
 - **Rows are matched on the employee's number:** the Sr. column in the sheet, which equals the trailing digits of the Employee ID, against the trailing digits of the app's Employee ID. This is the same rule eTimeOffice attendance matching uses.
 - **Every run shows a report:**
   - employees created
-  - fields changed (old → new)
+  - fields and daily wages changed (old → new; a wage with its effective Thursday)
   - rows skipped, with the reason
-  - warnings: salary or status mismatches, and app employees missing from the sheet
+  - warnings: status mismatches, unreadable values (including salary), and app employees missing from the sheet
 - **The "Sync from sheet" button** shows this report as a preview before anything is written. Apply then writes it in one transaction.
 
 ## User Stories
 
 1. As an HR/site admin, I want a new joiner I add to the Employee Master sheet to appear in the app without retyping them, so that onboarding happens in one place.
 2. As an HR/site admin, I want a new joiner's sheet salary to become their first wage, effective from their date of joining, so that payroll for their first week finds a wage.
-3. As a payroll manager, I want the sheet's salary ignored for existing employees, so that raises made in the app with a chosen effective date are never overwritten.
-4. As a payroll manager, I want a warning when the sheet's salary differs from the app's current wage, so that I can see drift (e.g. sheet 800, app 880) and decide whether to update the app.
+3. As a payroll manager, I want a change to an existing employee's sheet salary applied from the start of the current pay week, so that the sheet stays the one place salaries are kept (e.g. Ravi is on ₹800; HR changes the sheet to ₹880 on Monday 7 Dec; that night's sync closes the ₹800 row on Wed 2 Dec and opens ₹880 from Thu 3 Dec). A second change in the same week replaces that week's amount rather than adding another row.
+4. As a payroll manager, I want a blank or unreadable sheet salary on an existing row to leave the wage alone with a warning, and an approved week never to be changed, so that a bad cell can't wipe a wage or alter paid weeks.
 5. As a payroll manager, I want the sheet's Hourly Rate column ignored, so that hourly rate stays daily ÷ 8 everywhere in the app.
 6. As a payroll manager, I want new employees created from the sheet with the sheet's Active/Inactive value, with a blank treated as Active, so that onboarding sets a sensible starting status.
 7. As a payroll manager, I want the sync never to change an existing employee's Active/Inactive status, so that attendance approval (F12) stays the only automatic writer of status.
@@ -70,7 +70,7 @@ A one-way sync from the Employee Master List tab into the app. It runs nightly a
 16. As an HR/site admin, I want Drive photo links (photo, Aadhaar, PAN, passbook) shown as "Open in Drive" links on the employee page, so that I can see documents without the app copying them.
 17. As a payroll manager, I want PAN, bank, IFSC and Aadhaar shown only on the employee detail page and not in lists or exports, so that sensitive data isn't exposed more widely than today.
 18. As an HR/site admin, I want profile fields owned by the sheet to be read-only in the app while the sync is on, with a note saying they're managed in the sheet, so that I don't make an edit that the next sync silently undoes.
-19. As a payroll manager, I want salary and wage history to stay editable in the app while the sync is on, so that I can still give raises.
+19. As a payroll manager, I want the daily wage read-only in the app (employee form and the bulk wage dialog) while the sync is on, with the "Managed in the Employee Master sheet" note, so that I don't make a raise the next sync would undo. When the sync is off, it is editable again.
 20. As an HR/site admin, I want `X`, `Y`, `#N/A` and empty cells treated as blank, so that the sheet's placeholder marks don't become data.
 21. As an HR/site admin, I want dates read day first (`07/11/2025`, `03/11/26`, `19-03-2026`, `7 December 1989`), so that Indian-format dates are never read as month first.
 22. As a payroll manager, I want phone, bank account, Aadhaar and health card numbers kept as exact text, with surrounding quotes and spaces stripped and leading zeros kept, so that `"0009201700065570"` stays `0009201700065570`.
@@ -108,7 +108,7 @@ A one-way sync from the Employee Master List tab into the app. It runs nightly a
 | Field group | On create | On every later sync |
 |---|---|---|
 | Employee ID | from sheet | never changed (immutable) |
-| Salary / wage history | first wage = sheet salary, effective from date of joining | never changed; mismatch → warning |
+| Salary / wage history | first wage = sheet salary, effective from date of joining | a different sheet salary applies from the current pay week's Thursday (close the older open row the day before, or replace the amount of an open row starting that week or later); blank or invalid → unchanged + field warning; approved week → unchanged + warning |
 | Active | sheet value, blank = Active | never changed; mismatch → warning |
 | Every other mapped field, incl. Date of Resignation, name, designation, Designation Short | from sheet | overwritten from sheet; empty cell → null |
 
@@ -130,7 +130,7 @@ A one-way sync from the Employee Master List tab into the app. It runs nightly a
   - new row with a missing or invalid name, designation, salary or joining date (more than 7 days ahead counts as invalid)
   - existing row with a blank or invalid name or designation
 - **Field warning:** an optional field could not be parsed. That field is left unchanged and the rest of the row applies.
-- **Row warnings:** salary mismatch, status mismatch.
+- **Row warnings:** status mismatch; an existing employee's blank or invalid Salary (Daily) (wage unchanged); a salary change whose pay week is already approved (wage unchanged).
 - **Report-level list:** app employees with no sheet row. They are never modified.
 
 **Value parsing**
@@ -142,7 +142,7 @@ A one-way sync from the Employee Master List tab into the app. It runs nightly a
 - Active is `Active` or `Inactive` (case-insensitive); blank means Active, and anything else is a field warning.
 
 **Column mapping (sheet header → Employee field)**
-- **Existing fields:** Employee ID → employeeId (create only), Employee Name, Designation, Designation Short, Date of Joining, National ID, Aadhaar Card → aadhaarId, Police Verification ID, Phone, D.O.B, Health Card, GPay, Bank Account No., Date of Resignation, Site, Active (create only), Salary (Daily) (create only).
+- **Existing fields:** Employee ID → employeeId (create only), Employee Name, Designation, Designation Short, Date of Joining, National ID, Aadhaar Card → aadhaarId, Police Verification ID, Phone, D.O.B, Health Card, GPay, Bank Account No., Date of Resignation, Site, Active (create only), Salary (Daily).
 - **New nullable text fields:** Photo → photoUrl, Aadhar Card Photo → aadhaarPhotoUrl, PAN Card → panNumber, PAN Card Photo → panPhotoUrl, WhatsApp → whatsappNumber, GPay Name, GPay Relation, Bank Name, Bank Holder Name, Bank Holder Relation, IFSC Code, Passbook Photo → passbookPhotoUrl, Height, Blood Group, Emergency Contact Name / No. / Relation, Home Address (Aadhar) → homeAddress, State → homeState, Language, Relatives on Site? → relativesOnSite, Room No. & Bldg No. → roomNumber, Distinctive Features, Other Skills, Remarks.
 - **Not stored:** Sr. (match key only), Leave (1)/(2), Return (1)/(2), Days Since Last Return, Months Since Last Return, Days Worked at TPL, Age, Hourly Rate, No. of Leaves Taken.
 - **Required headers:** Sr., Employee ID, Employee Name, Designation, Salary (Daily), Date of Joining. Plain `Salary` is also accepted as the daily wage; `Salary (Weekly)` is not and fails the run. A missing required header fails the whole run. Other headers that are missing are treated as absent: their fields are not written.
@@ -198,7 +198,7 @@ A one-way sync from the Employee Master List tab into the app. It runs nightly a
 - **Sync planner:** unit tests for every row outcome and ownership rule:
   - create with the wage effective from joining
   - update overwrites, and blank clears
-  - salary and status untouched, with warnings
+  - sheet salary changes the wage from the pay week Thursday (new row or replaced amount); status untouched, with a warning
   - Employee ID immutable when the sheet prefix changes
   - existing employee matched despite `#N/A` ID
   - Sr./ID digit mismatch on a new row
@@ -220,7 +220,7 @@ A one-way sync from the Employee Master List tab into the app. It runs nightly a
 - The Subcontractor Employee Master List tab and any notion of a subcontractor.
 - Copying Drive documents into app storage.
 - Syncing leave and return history or calculated columns.
-- Changing salary or status from the sheet after creation.
+- Changing status from the sheet after creation.
 - Renaming Employee IDs.
 - Deleting or deactivating app employees that are missing from the sheet.
 - A name-change guard: rows sync as the sheet has them.

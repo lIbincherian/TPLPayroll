@@ -9,6 +9,7 @@
 // Settings row is put back as it was. Run with --no-file-parallelism next to other DB test files.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { PrismaClient } from '@prisma/client'
+import { addDaysISO, getCurrentPayrollWeek, todayInIST } from '@/features/attendance-sync/lib/week'
 
 const URL = process.env.F13_TEST_DB_URL ?? ''
 const isLocal = /^postgres(ql)?:\/\/[^@]*@(localhost|127\.0\.0\.1)[:/]/.test(URL)
@@ -40,6 +41,8 @@ const row = (o: Record<string, string> = {}) =>
   })[h] as string)
 
 const TODAY = new Date('2026-11-24T00:00:00.000Z')
+// A sheet salary change applies from the Thursday of the real current IST pay week (issue #70).
+const WEEK_START = getCurrentPayrollWeek(todayInIST()).start
 
 describe.skipIf(!enabled)('F13 apply (real database)', { timeout: 120000 }, () => {
   let prisma: PrismaClient
@@ -61,6 +64,8 @@ describe.skipIf(!enabled)('F13 apply (real database)', { timeout: 120000 }, () =
   async function cleanup() {
     const emps = await prisma.employee.findMany({ where: { employeeId: { startsWith: 'TPLF13T' } }, select: { id: true } })
     const ids = emps.map((e) => e.id)
+    const wageIds = (await prisma.employeeWageHistory.findMany({ where: { employeeId: { in: ids } }, select: { id: true } })).map((w) => w.id)
+    await prisma.auditLog.deleteMany({ where: { entityType: 'WAGE_HISTORY', entityId: { in: wageIds } } })
     await prisma.auditLog.deleteMany({ where: { entityType: 'EMPLOYEE', entityId: { in: ids } } })
     await prisma.employeeWageHistory.deleteMany({ where: { employeeId: { in: ids } } })
     await prisma.employee.deleteMany({ where: { id: { in: ids } } })
@@ -123,12 +128,12 @@ describe.skipIf(!enabled)('F13 apply (real database)', { timeout: 120000 }, () =
     expect(audit[0].detailsJson).toMatchObject({ changeSource: 'SHEET_SYNC', runId: run.id, employeeId: 'TPLF13T7101', salary: 800 })
   })
 
-  it('updates changed fields only, clears blanks, writes one UPDATE audit row, leaves status/wage/Employee ID/serialNumber alone', async () => {
+  it('updates changed fields only, clears blanks, writes one UPDATE audit row, leaves status/Employee ID/serialNumber alone', async () => {
     await apply([row()])
     const before = await prisma.employee.findUniqueOrThrow({ where: { employeeId: 'TPLF13T7101' } })
     await prisma.employee.update({ where: { id: before.id }, data: { isActive: false } })
 
-    const r = await apply([row({ Site: 'Pune', Phone: '', Salary: '999', Active: 'Active', 'Date of Resignation': '10/11/2026' })])
+    const r = await apply([row({ Site: 'Pune', Phone: '', Active: 'Active', 'Date of Resignation': '10/11/2026' })])
     expect(r.status).toBe('APPLIED')
     const after = await prisma.employee.findUniqueOrThrow({ where: { id: before.id } })
     expect(after).toMatchObject({ site: 'Pune', phone: null, isActive: false, employeeId: 'TPLF13T7101', serialNumber: '7101' })
@@ -143,6 +148,38 @@ describe.skipIf(!enabled)('F13 apply (real database)', { timeout: 120000 }, () =
     const changes = (audit[0].detailsJson as { changes: Array<{ field: string }>; changeSource: string }).changes.map((c) => c.field).sort()
     expect(changes).toEqual(['dateOfResignation', 'phone', 'site'])
     expect((audit[0].detailsJson as { changeSource: string }).changeSource).toBe('SHEET_SYNC')
+  })
+
+  it('a changed sheet salary closes the open wage the day before the pay week Thursday and opens one from it; a second change that week replaces it', async () => {
+    await apply([row()])
+    const e = await prisma.employee.findUniqueOrThrow({ where: { employeeId: 'TPLF13T7101' } })
+
+    const r = await apply([row({ Salary: '880' })])
+    expect(r.status).toBe('APPLIED')
+    let wages = await prisma.employeeWageHistory.findMany({ where: { employeeId: e.id }, orderBy: { effectiveFrom: 'asc' } })
+    expect(wages).toHaveLength(2)
+    expect(Number(wages[0].weeklySalary)).toBe(800)
+    expect(wages[0].effectiveTo?.toISOString().slice(0, 10)).toBe(addDaysISO(WEEK_START, -1))
+    expect(wages[1]).toMatchObject({ effectiveTo: null, changeSource: 'SHEET_SYNC' })
+    expect(Number(wages[1].weeklySalary)).toBe(880)
+    expect(Number(wages[1].hourlyRate)).toBe(110)
+    expect(wages[1].effectiveFrom.toISOString().slice(0, 10)).toBe(WEEK_START)
+    expect(await prisma.auditLog.count({ where: { entityType: 'WAGE_HISTORY', entityId: wages[1].id } })).toBe(1)
+
+    await apply([row({ Salary: '900' })])
+    wages = await prisma.employeeWageHistory.findMany({ where: { employeeId: e.id }, orderBy: { effectiveFrom: 'asc' } })
+    expect(wages).toHaveLength(2)
+    expect(Number(wages[1].weeklySalary)).toBe(900)
+    expect(wages[1].effectiveFrom.toISOString().slice(0, 10)).toBe(WEEK_START)
+  })
+
+  it('a blank sheet salary leaves the wage unchanged', async () => {
+    await apply([row()])
+    const e = await prisma.employee.findUniqueOrThrow({ where: { employeeId: 'TPLF13T7101' } })
+    await apply([row({ Salary: '' })])
+    const wages = await prisma.employeeWageHistory.findMany({ where: { employeeId: e.id } })
+    expect(wages).toHaveLength(1)
+    expect(Number(wages[0].weeklySalary)).toBe(800)
   })
 
   it('a second identical apply writes no update and no audit row', async () => {
@@ -234,7 +271,11 @@ describe.skipIf(!enabled)('F13 apply (real database)', { timeout: 120000 }, () =
       }),
     ).rejects.toThrow()
 
-    // Sync is on: only non-sheet fields may change. A wage change closes the old row and opens one new row.
+    // Sync is on: the sheet owns the wage, so the app refuses a wage change.
+    await expect(updateEmployee(e.id, { salary: 950 })).rejects.toMatchObject({ code: 'SHEET_MANAGED' })
+
+    // Sync off: a wage change closes the old row and opens one new row.
+    await setSettings(false)
     await updateEmployee(e.id, { salary: 950 })
     const open = await prisma.employeeWageHistory.findMany({ where: { employeeId: e.id, effectiveTo: null } })
     expect(open).toHaveLength(1)
