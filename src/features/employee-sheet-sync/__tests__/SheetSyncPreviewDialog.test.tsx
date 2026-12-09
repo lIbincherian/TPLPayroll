@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { SheetSyncPreviewDialog } from '../components/SheetSyncPreviewDialog'
 import { applySheetSyncAction, previewSheetSyncAction } from '../actions/employee-sheet-sync.actions'
 import type { SyncReport } from '../types/employee-sheet-sync.types'
@@ -39,6 +39,7 @@ function report(over: Partial<SyncReport> = {}): SyncReport {
           { field: 'site', old: 'Goa North', new: 'Goa South' },
           { field: 'bankAccount', old: '111122223333', new: '999988887777' },
         ],
+        wage: { old: 800, new: 880, effectiveFrom: '2026-12-03', replacesOpenRow: false },
         warnings: [],
       },
     ],
@@ -46,7 +47,7 @@ function report(over: Partial<SyncReport> = {}): SyncReport {
     skips: [
       { rowNumber: 3, srRaw: 'XXX', employeeIdRaw: null, name: 'Not Numbered Yet', reason: 'SR_INVALID', detail: 'Sr. must be a whole number.' },
     ],
-    warnings: [{ kind: 'SALARY_MISMATCH', rowNumber: 6, employeeId: 'TPLGOAMSN001', sheet: 900, app: 800 }],
+    warnings: [{ kind: 'STATUS_MISMATCH', rowNumber: 6, employeeId: 'TPLGOAMSN001', sheet: false, app: true }],
     appOnly: [{ employeeDbId: 'db-9', employeeId: 'TEST', employeeName: 'Test Person' }],
     ...over,
   }
@@ -97,6 +98,37 @@ describe('SheetSyncPreviewDialog', () => {
     expect(screen.getByText('Goa South')).toBeInTheDocument()
     expect(screen.queryByText('111122223333')).not.toBeInTheDocument()
     expect(screen.queryByText('999988887777')).not.toBeInTheDocument()
+  })
+
+  it('shows a salary change as a change (old → new, from the pay week Thursday), not a warning', async () => {
+    vi.mocked(previewSheetSyncAction).mockResolvedValue(ok(report({ creates: [], warnings: [] })))
+    open()
+    const line = await screen.findByTestId('sheet-sync-wage-change')
+    expect(line).toHaveTextContent('Daily wage')
+    expect(line).toHaveTextContent('₹800')
+    expect(line).toHaveTextContent('₹880')
+    expect(line).toHaveTextContent('from 3 Dec 2026')
+    expect(screen.queryByTestId('sheet-sync-section-warnings')).not.toBeInTheDocument()
+  })
+
+  it('describes an unreadable salary and an approved week as warnings', async () => {
+    vi.mocked(previewSheetSyncAction).mockResolvedValue(
+      ok(
+        report({
+          warnings: [
+            { kind: 'FIELD', rowNumber: 6, employeeId: 'TPLGOAMSN001', warning: { field: 'salary', header: 'Salary (Daily)', raw: '', reason: 'INVALID_SALARY' } },
+            { kind: 'FIELD', rowNumber: 7, employeeId: 'TPLGOAMSN002', warning: { field: 'salary', header: 'Salary (Daily)', raw: '4000/week', reason: 'INVALID_SALARY' } },
+            { kind: 'WAGE_WEEK_APPROVED', rowNumber: 8, employeeId: 'TPLGOAMSN003', sheet: 900, app: 800, weekStart: '2026-12-03' },
+          ],
+        }),
+      ),
+    )
+    open()
+    const section = await screen.findByTestId('sheet-sync-section-warnings')
+    fireEvent.click(within(section).getByRole('button'))
+    await waitFor(() => expect(section).toHaveTextContent('Salary (Daily) is empty. Wage left unchanged.'))
+    expect(section).toHaveTextContent('"4000/week" is not a daily amount. Wage left unchanged.')
+    expect(section).toHaveTextContent('week of 3 Dec 2026 is already approved')
   })
 
   it('omits empty sections', async () => {

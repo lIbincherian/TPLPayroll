@@ -526,6 +526,7 @@ export function EmployeeListTable({
     {openDialog === 'rate' && (
       <BulkRateDialog
         employees={selectedEmployees}
+        sheetManaged={sheetSyncEnabled}
         onClose={handleBulkClose}
         onComplete={handleBulkComplete}
       />

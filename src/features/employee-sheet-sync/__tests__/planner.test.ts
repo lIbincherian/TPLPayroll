@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseSheet } from '../lib/parser'
 import { hashPlan, planSync } from '../lib/planner'
 import { SHEET_OWNED_FIELDS } from '../lib/columns'
-import type { EmployeeSnapshot, FieldValue, SheetOwnedField } from '../types/employee-sheet-sync.types'
+import type { EmployeeSnapshot, FieldValue, SheetOwnedField, WageWeek } from '../types/employee-sheet-sync.types'
 
 const TODAY = new Date('2026-11-24T00:00:00.000Z')
 const HEADER = ['Sr.', 'Employee ID', 'Employee Name', 'Designation', 'Salary (Daily)', 'Date of Joining', 'Active', 'Phone', 'Site']
@@ -22,8 +22,11 @@ function row(o: Partial<Record<string, string>> = {}): string[] {
   return HEADER.map((h) => o[h] ?? d[h])
 }
 
-function plan(rows: string[][], snapshot: EmployeeSnapshot[] = [], header = HEADER) {
-  return planSync(parseSheet({ header, rows }), snapshot, TODAY)
+// TODAY is Tue 24 Nov 2026, so the current pay week starts Thu 19 Nov.
+const WEEK = '2026-11-19'
+
+function plan(rows: string[][], snapshot: EmployeeSnapshot[] = [], header = HEADER, wageWeek?: WageWeek) {
+  return planSync(parseSheet({ header, rows }), snapshot, TODAY, wageWeek)
 }
 
 function emp(over: Partial<Omit<EmployeeSnapshot, 'fields'>> & { fields?: Partial<Record<SheetOwnedField, FieldValue>> } = {}): EmployeeSnapshot {
@@ -37,6 +40,7 @@ function emp(over: Partial<Omit<EmployeeSnapshot, 'fields'>> & { fields?: Partia
     number: 1,
     isActive: true,
     openWage: 800,
+    openWageFrom: '2025-01-01',
     ...over,
     fields,
   }
@@ -117,6 +121,7 @@ describe('planSync: skips', () => {
     expect(p.skips).toHaveLength(0)
     expect(p.updates).toHaveLength(1)
     expect(p.updates[0].changes.map((c) => c.field)).toEqual(['site'])
+    expect(p.updates[0].wage).toBeUndefined()
   })
 })
 
@@ -203,24 +208,74 @@ describe('planSync: updates', () => {
   })
 })
 
+describe('planSync: wage (the sheet owns salary)', () => {
+  it('a different sheet salary closes the older open row and opens one from the pay week Thursday', () => {
+    const p = plan([row({ 'Salary (Daily)': '880' })], [emp()])
+    expect(p.updates).toHaveLength(1)
+    expect(p.updates[0].changes).toEqual([])
+    expect(p.updates[0].wage).toEqual({ old: 800, new: 880, effectiveFrom: WEEK, replacesOpenRow: false })
+    expect(p.unchangedCount).toBe(0)
+    expect(p.warnings).toHaveLength(0)
+  })
+
+  it('within the 0.005 tolerance is no change; just beyond is', () => {
+    expect(plan([row({ 'Salary (Daily)': '800.004' })], [emp()]).updates).toHaveLength(0)
+    expect(plan([row({ 'Salary (Daily)': '800.006' })], [emp()]).updates[0].wage?.new).toBe(800.006)
+  })
+
+  it.each([
+    ['starts on the Thursday', WEEK],
+    ['starts later in the week (a joiner)', '2026-11-23'],
+    ['is future-dated (set in the app)', '2026-11-26'],
+  ])('replaces the open row amount when it %s', (_label, from) => {
+    const p = plan([row({ 'Salary (Daily)': '900' })], [emp({ openWageFrom: from })])
+    expect(p.updates[0].wage).toEqual({ old: 800, new: 900, effectiveFrom: WEEK, replacesOpenRow: true })
+  })
+
+  it('wage and field changes go in the same update', () => {
+    const p = plan([row({ 'Salary (Daily)': '880', Site: 'North' })], [emp()])
+    expect(p.updates).toHaveLength(1)
+    expect(p.updates[0].changes.map((c) => c.field)).toEqual(['site'])
+    expect(p.updates[0].wage?.new).toBe(880)
+  })
+
+  it('no open wage opens a row from the Thursday', () => {
+    const p = plan([row()], [emp({ openWage: null, openWageFrom: null })])
+    expect(p.updates[0].wage).toEqual({ old: null, new: 800, effectiveFrom: WEEK, replacesOpenRow: false })
+  })
+
+  it.each([['blank', ''], ['X', 'X'], ['#N/A', '#N/A'], ['4000/week', '4000/week']])(
+    '%s salary leaves the wage unchanged with a field warning',
+    (_label, raw) => {
+      const p = plan([row({ 'Salary (Daily)': raw })], [emp()])
+      expect(p.updates).toHaveLength(0)
+      expect(p.unchangedCount).toBe(1)
+      expect(p.warnings).toEqual([
+        expect.objectContaining({ kind: 'FIELD', employeeId: 'TPLGOAMSN001', warning: expect.objectContaining({ reason: 'INVALID_SALARY' }) }),
+      ])
+    },
+  )
+
+  it('an approved pay week is never touched: no wage change, a warning instead', () => {
+    const p = plan([row({ 'Salary (Daily)': '880' })], [emp()], HEADER, { start: WEEK, approved: true })
+    expect(p.updates).toHaveLength(0)
+    expect(p.warnings).toEqual([
+      { kind: 'WAGE_WEEK_APPROVED', rowNumber: 2, employeeId: 'TPLGOAMSN001', sheet: 880, app: 800, weekStart: WEEK },
+    ])
+  })
+
+  it('uses the pay week it is given', () => {
+    const p = plan([row({ 'Salary (Daily)': '880' })], [emp()], HEADER, { start: '2026-11-26', approved: false })
+    expect(p.updates[0].wage?.effectiveFrom).toBe('2026-11-26')
+  })
+
+  it('new employees still start on the sheet salary from the joining date', () => {
+    const p = plan([row({ 'Sr.': '9', 'Employee ID': 'TPLGOAMSN009', 'Salary (Daily)': '700' })])
+    expect(p.creates[0]).toMatchObject({ salary: 700, wageEffectiveFrom: '2025-01-01' })
+  })
+})
+
 describe('planSync: warnings', () => {
-  it('salary mismatch beyond 0.005 warns; within tolerance does not', () => {
-    const w1 = plan([row({ 'Salary (Daily)': '900' })], [emp()]).warnings
-    expect(w1).toContainEqual({ kind: 'SALARY_MISMATCH', rowNumber: 2, employeeId: 'TPLGOAMSN001', sheet: 900, app: 800 })
-    expect(plan([row({ 'Salary (Daily)': '800.004' })], [emp()]).warnings).toHaveLength(0)
-    expect(plan([row({ 'Salary (Daily)': '800.006' })], [emp()]).warnings.some((w) => w.kind === 'SALARY_MISMATCH')).toBe(true)
-  })
-
-  it('no open wage gives app:null', () => {
-    const w = plan([row()], [emp({ openWage: null })]).warnings
-    expect(w[0]).toMatchObject({ kind: 'SALARY_MISMATCH', app: null, sheet: 800 })
-  })
-
-  it('invalid sheet salary on an existing row gives no mismatch warning', () => {
-    const w = plan([row({ 'Salary (Daily)': '4000/week' })], [emp()]).warnings
-    expect(w).toHaveLength(0)
-  })
-
   it('status mismatch warns; blank Active does not; app status never changed', () => {
     const mismatch = plan([row({ Active: 'Inactive' })], [emp({ isActive: true })])
     expect(mismatch.warnings).toContainEqual({ kind: 'STATUS_MISMATCH', rowNumber: 2, employeeId: 'TPLGOAMSN001', sheet: false, app: true })

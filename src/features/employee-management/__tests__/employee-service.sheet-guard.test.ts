@@ -15,7 +15,7 @@ vi.mock('@/lib/prisma', () => ({
 
 import prisma from '@/lib/prisma'
 import { EMPTY_SHEET_PROFILE } from '@/features/employee-management/lib/sheet-profile'
-import { bulkUpdateStatus, updateEmployee } from '@/features/employee-management/services/employee.service'
+import { bulkUpdateHourlyRate, bulkUpdateStatus, updateEmployee } from '@/features/employee-management/services/employee.service'
 
 const employee = {
   id: 'uuid-1',
@@ -91,7 +91,7 @@ describe('updateEmployee server guard (sync on)', () => {
     await expect(updateEmployee('uuid-1', { phone: null })).rejects.toMatchObject({ code: 'SHEET_MANAGED' })
   })
 
-  it('allows an unchanged resubmission of sheet-owned fields together with a wage change', async () => {
+  it('allows an unchanged resubmission of sheet-owned fields and the unchanged wage', async () => {
     await expect(
       updateEmployee('uuid-1', {
         employeeName: 'Ravi Kumar',
@@ -100,16 +100,27 @@ describe('updateEmployee server guard (sync on)', () => {
         site: 'North Gate',
         dateOfJoining: new Date('2025-01-01T00:00:00.000Z'),
         dateOfResignation: null,
-        salary: 900,
+        salary: 800,
+        isActive: false,
       }),
     ).resolves.toBeDefined()
-    expect(prisma.employeeWageHistory.create).toHaveBeenCalledTimes(1)
+    expect(prisma.employeeWageHistory.create).not.toHaveBeenCalled()
   })
 
-  it('allows a status change and a wage change', async () => {
+  it('allows a status change', async () => {
     await expect(updateEmployee('uuid-1', { isActive: false })).resolves.toBeDefined()
-    await expect(updateEmployee('uuid-1', { salary: 1000 })).resolves.toBeDefined()
   })
+
+  it('rejects a wage change with SHEET_MANAGED and writes nothing (the sheet owns salary)', async () => {
+    await expect(updateEmployee('uuid-1', { salary: 1000 })).rejects.toMatchObject({ code: 'SHEET_MANAGED' })
+    await expect(updateEmployee('uuid-1', { salary: 1000 })).rejects.toThrow('Salary (Daily)')
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+    expect(prisma.employeeWageHistory.create).not.toHaveBeenCalled()
+  })
+})
+
+describe('wage changes while the sheet sync is off', () => {
+  beforeEach(() => syncOn(false))
 
   it('on a wage change, closes the open row before creating the new one (partial unique index safety)', async () => {
     await updateEmployee('uuid-1', { salary: 1000 })
@@ -147,13 +158,12 @@ describe('updateEmployee date and text round-trips (sync on)', () => {
         dateOfJoining: new Date('2025-01-01T00:00:00.000Z'),
         phone: '9876543210',
         nationalId: null,
-        salary: 900,
+        salary: 800,
       }),
     ).resolves.toBeDefined()
     const data = vi.mocked(prisma.employee.update).mock.calls[0][0].data as Record<string, unknown>
     expect(data).not.toHaveProperty('dateOfJoining')
     expect(data).not.toHaveProperty('phone')
-    expect(prisma.employeeWageHistory.create).toHaveBeenCalledTimes(1)
   })
 
   it('a different calendar day is still refused', async () => {
@@ -187,5 +197,19 @@ describe('bulkUpdateStatus while the sheet sync is on', () => {
     await expect(
       bulkUpdateStatus({ ids: ['uuid-1'], status: 'RESIGNED', dateOfResignation: new Date('2026-11-01') }),
     ).resolves.toMatchObject({ succeeded: 1 })
+  })
+})
+
+describe('bulkUpdateHourlyRate while the sheet sync is on', () => {
+  it('refuses with SHEET_MANAGED and writes nothing', async () => {
+    syncOn(true)
+    await expect(bulkUpdateHourlyRate({ ids: ['uuid-1'], newDailyWage: 900 })).rejects.toMatchObject({ code: 'SHEET_MANAGED' })
+    expect(prisma.employee.findUnique).not.toHaveBeenCalled()
+    expect(prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('works when the sync is off', async () => {
+    syncOn(false)
+    await expect(bulkUpdateHourlyRate({ ids: ['uuid-1'], newDailyWage: 900 })).resolves.toMatchObject({ succeeded: 1 })
   })
 })

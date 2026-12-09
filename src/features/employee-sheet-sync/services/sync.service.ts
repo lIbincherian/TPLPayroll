@@ -15,7 +15,7 @@ import {
   type SyncTrigger,
 } from '../types/employee-sheet-sync.types'
 import { applySyncPlan, toReport } from './apply.service'
-import { loadEmployeeSnapshot } from './snapshot.service'
+import { loadEmployeeSnapshot, loadWageWeek } from './snapshot.service'
 import { fetchEmployeeSheet, getSheetSourceConfig } from './sheet.client'
 
 const UNEXPECTED_MESSAGE = 'The sync failed and nothing was changed.'
@@ -58,7 +58,7 @@ export async function previewSheetSync(): Promise<SheetSyncPreview> {
   const sheet = await fetchEmployeeSheet()
   const parsed = parseSheet(sheet.values)
   const snapshot = await loadEmployeeSnapshot()
-  const plan = planSync(parsed, snapshot, toUtcMidnight(new Date()))
+  const plan = planSync(parsed, snapshot, toUtcMidnight(new Date()), await loadWageWeek())
   const report: SyncReport = toReport(plan, { tab: sheet.tab, mode: sheet.mode })
   return { plan: report, planHash: hashPlan(plan) }
 }
