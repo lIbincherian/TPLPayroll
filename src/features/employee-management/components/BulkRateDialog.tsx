@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useCallback, useEffect } from 'react'
-import { CurrencyCircleDollar, SpinnerGap } from '@phosphor-icons/react'
+import { CurrencyCircleDollar, Lock, SpinnerGap } from '@phosphor-icons/react'
 import { toast } from 'sonner'
 import { bulkUpdateHourlyRateAction } from '@/features/employee-management/actions/employee.actions'
 import { getDefaultWageChangeDateAction, getEmployeeWageHistoryAction } from '@/features/employee-management/actions/employee.actions'
@@ -12,6 +12,8 @@ interface BulkRateDialogProps {
   employees: EmployeeListItem[]
   onClose: () => void
   onComplete: () => void
+  /** The Employee Master sheet sync is on, so it owns the daily wage: the wage shows read-only. */
+  sheetManaged?: boolean
 }
 
 interface EmployeeRateInfo {
@@ -21,7 +23,7 @@ interface EmployeeRateInfo {
   currentWage: number | null
 }
 
-export function BulkRateDialog({ employees, onClose, onComplete }: BulkRateDialogProps) {
+export function BulkRateDialog({ employees, onClose, onComplete, sheetManaged = false }: BulkRateDialogProps) {
   const [rateValue, setRateValue] = useState('')
   const [dateValue, setDateValue] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -63,6 +65,7 @@ export function BulkRateDialog({ employees, onClose, onComplete }: BulkRateDialo
   const computedRate = !isNaN(parsedWage) && parsedWage > 0 ? computeHourlyRate(parsedWage) : null
 
   const handleConfirm = useCallback(async () => {
+    if (sheetManaged) return
     const wage = parseFloat(rateValue)
     if (isNaN(wage) || wage <= 0) {
       setError('Enter a daily wage greater than 0')
@@ -108,7 +111,7 @@ export function BulkRateDialog({ employees, onClose, onComplete }: BulkRateDialo
     }
 
     onComplete()
-  }, [rateValue, dateValue, employees, onComplete])
+  }, [rateValue, dateValue, employees, onComplete, sheetManaged])
 
   return (
     <div
@@ -139,6 +142,20 @@ export function BulkRateDialog({ employees, onClose, onComplete }: BulkRateDialo
         <p className="text-sm text-zinc-500 mb-4">
           Set a new daily wage and effective date. The hourly rate is the daily wage ÷ 8. Employees already at this wage are skipped.
         </p>
+
+        {sheetManaged && (
+          <div
+            role="note"
+            data-testid="bulk-rate-sheet-managed"
+            className="mb-4 flex items-start gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3"
+          >
+            <Lock size={16} className="mt-0.5 shrink-0 text-zinc-500" aria-hidden />
+            <p className="text-sm text-zinc-700">
+              <span className="font-medium text-zinc-900">Managed in the Employee Master sheet.</span> Change Salary (Daily)
+              there. It applies from the start of the current pay week on the next sync.
+            </p>
+          </div>
+        )}
 
         {/* Employee list with current rates */}
         <div className="max-h-[180px] overflow-y-auto rounded-lg bg-zinc-50 border border-zinc-100 p-3 mb-4 scrollbar-thin scrollbar-thumb-zinc-200">
@@ -187,6 +204,8 @@ export function BulkRateDialog({ employees, onClose, onComplete }: BulkRateDialo
                 placeholder="0.00"
                 value={rateValue}
                 onChange={(e) => { setRateValue(e.target.value); setError(null) }}
+                readOnly={sheetManaged}
+                aria-readonly={sheetManaged || undefined}
                 className="w-full px-3 py-2 text-sm rounded-xl bg-white border border-zinc-200/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-zinc-900 transition-colors duration-200"
                 id="bulk-rate-input"
               />
@@ -204,6 +223,8 @@ export function BulkRateDialog({ employees, onClose, onComplete }: BulkRateDialo
                 type="date"
                 value={dateValue}
                 onChange={(e) => { setDateValue(e.target.value); setError(null) }}
+                readOnly={sheetManaged}
+                aria-readonly={sheetManaged || undefined}
                 className="w-full px-3 py-2 text-sm rounded-xl bg-white border border-zinc-200/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-zinc-900 transition-colors duration-200"
                 id="bulk-rate-date"
               />
@@ -227,7 +248,7 @@ export function BulkRateDialog({ employees, onClose, onComplete }: BulkRateDialo
           </button>
           <button
             type="button"
-            disabled={isProcessing || isLoading}
+            disabled={isProcessing || isLoading || sheetManaged}
             onClick={handleConfirm}
             className="px-4 py-2 text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-colors duration-200 active:scale-[0.98] disabled:opacity-70 disabled:cursor-not-allowed inline-flex items-center gap-2"
             id="bulk-rate-confirm"

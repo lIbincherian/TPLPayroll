@@ -30,6 +30,9 @@ import { EMPTY_SHEET_PROFILE } from '../lib/sheet-profile'
 import { SHEET_OWNED_FIELDS } from '@/features/employee-sheet-sync/lib/columns'
 import { isEmployeeSheetSyncEnabled } from '@/features/settings/services/settings.service'
 
+const SALARY_SHEET_MANAGED =
+  'The daily wage is managed in the Employee Master sheet. Change Salary (Daily) there; it applies from the start of the current pay week on the next sync.'
+
 // ─── Helper: compute status ───────────────────────────────────────────────────
 
 function computeStatus(employee: {
@@ -378,6 +381,11 @@ export async function updateEmployee(
     }
   }
 
+  // The sheet owns the daily wage while its sync is on: the next sync would undo the edit.
+  if (wageChanged && (sheetSyncOn || (await isEmployeeSheetSyncEnabled()))) {
+    throw new EmployeeServiceError('SHEET_MANAGED', SALARY_SHEET_MANAGED)
+  }
+
   if (wageChanged) {
     changedFields.salary = { old: Number(currentWage.weeklySalary), new: newSalary }
     changedFields.hourlyRate = { old: Number(currentWage.hourlyRate), new: computeHourlyRate(newSalary) }
@@ -600,6 +608,10 @@ export async function bulkUpdateHourlyRate(input: BulkHourlyRateUpdateInput): Pr
       'VALIDATION_ERROR',
       firstIssue?.message ?? 'Invalid bulk daily wage update data'
     )
+  }
+
+  if (await isEmployeeSheetSyncEnabled()) {
+    throw new EmployeeServiceError('SHEET_MANAGED', SALARY_SHEET_MANAGED)
   }
 
   const latestApprovedWeekStart = await getLatestApprovedWeekStart()

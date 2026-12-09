@@ -1,5 +1,6 @@
 import { createHash } from 'crypto'
 import { trailingNumber } from '@/features/attendance-sync/lib/matching'
+import { getCurrentPayrollWeek, toISODate } from '@/features/attendance-sync/lib/week'
 import { isWageEffectiveTooFarAhead } from '@/features/employee-management/lib/wage-effective-from'
 import type {
   EmployeeSnapshot,
@@ -9,10 +10,12 @@ import type {
   PlannedCreate,
   PlannedSkip,
   PlannedUpdate,
+  PlannedWageChange,
   RowWarning,
   SheetOwnedField,
   SkipReason,
   SyncPlan,
+  WageWeek,
 } from '../types/employee-sheet-sync.types'
 
 const SALARY_TOLERANCE = 0.005
@@ -42,11 +45,7 @@ function sameValue(a: string | null | undefined, b: string | null | undefined): 
   return (a ?? null) === (b ?? null)
 }
 
-function planUpdate(
-  row: ParsedRow,
-  employee: EmployeeSnapshot,
-  presentFields: SheetOwnedField[],
-): PlannedUpdate {
+function fieldChanges(row: ParsedRow, employee: EmployeeSnapshot, presentFields: SheetOwnedField[]): FieldChange[] {
   const changes: FieldChange[] = []
   for (const field of presentFields) {
     if (!(field in row.fields)) continue // unreadable value: left unchanged (a warning explains)
@@ -54,38 +53,72 @@ function planUpdate(
     const old = employee.fields[field] ?? null
     if (!sameValue(old, next)) changes.push({ field, old, new: next })
   }
+  return changes
+}
+
+/**
+ * The sheet owns salary. A sheet Salary (Daily) that differs from the open wage applies from the Thursday of
+ * the current pay week: a new row when the open one started earlier, else the open row's amount is replaced.
+ * A blank or unreadable salary never changes a wage (a field warning explains), and an approved week is never
+ * touched.
+ */
+function planWage(
+  row: ParsedRow,
+  employee: EmployeeSnapshot,
+  wageWeek: WageWeek,
+): { wage?: PlannedWageChange; warnings: RowWarning[] } {
+  const sheetSalary = row.salary.value
+  if (sheetSalary === null) {
+    return {
+      warnings: [
+        {
+          kind: 'FIELD',
+          rowNumber: row.rowNumber,
+          employeeId: employee.employeeId,
+          warning: { field: 'salary', header: 'Salary (Daily)', raw: row.salary.raw, reason: 'INVALID_SALARY' },
+        },
+      ],
+    }
+  }
+  if (employee.openWage !== null && Math.abs(sheetSalary - employee.openWage) <= SALARY_TOLERANCE) return { warnings: [] }
+
+  if (wageWeek.approved) {
+    return {
+      warnings: [
+        {
+          kind: 'WAGE_WEEK_APPROVED',
+          rowNumber: row.rowNumber,
+          employeeId: employee.employeeId,
+          sheet: sheetSalary,
+          app: employee.openWage,
+          weekStart: wageWeek.start,
+        },
+      ],
+    }
+  }
+
   return {
-    rowNumber: row.rowNumber,
-    employeeDbId: employee.id,
-    employeeId: employee.employeeId,
-    employeeName: employee.employeeName,
-    changes,
-    warnings: row.warnings,
+    wage: {
+      old: employee.openWage,
+      new: sheetSalary,
+      effectiveFrom: wageWeek.start,
+      replacesOpenRow: employee.openWageFrom !== null && employee.openWageFrom >= wageWeek.start,
+    },
+    warnings: [],
   }
 }
 
-function existingWarnings(row: ParsedRow, employee: EmployeeSnapshot): RowWarning[] {
-  const warnings: RowWarning[] = []
-  const sheetSalary = row.salary.value
-  if (sheetSalary !== null && (employee.openWage === null || Math.abs(sheetSalary - employee.openWage) > SALARY_TOLERANCE)) {
-    warnings.push({
-      kind: 'SALARY_MISMATCH',
-      rowNumber: row.rowNumber,
-      employeeId: employee.employeeId,
-      sheet: sheetSalary,
-      app: employee.openWage,
-    })
-  }
-  if (row.active.value !== null && row.active.value !== employee.isActive) {
-    warnings.push({
+function statusWarnings(row: ParsedRow, employee: EmployeeSnapshot): RowWarning[] {
+  if (row.active.value === null || row.active.value === employee.isActive) return []
+  return [
+    {
       kind: 'STATUS_MISMATCH',
       rowNumber: row.rowNumber,
       employeeId: employee.employeeId,
       sheet: row.active.value,
       app: employee.isActive,
-    })
-  }
-  return warnings
+    },
+  ]
 }
 
 function fieldWarnings(row: ParsedRow, employeeId: string | null): RowWarning[] {
@@ -97,9 +130,16 @@ function fieldWarnings(row: ParsedRow, employeeId: string | null): RowWarning[] 
  * plan and Apply writes exactly this plan.
  *
  * The employee number (Sr. in the sheet, trailing digits of the Employee ID in the app) is the match key.
- * A matched employee keeps their Employee ID, wage and status; the sheet owns every other mapped field.
+ * A matched employee keeps their Employee ID and status; the sheet owns every other mapped field and the daily
+ * wage, which changes from the start of the current pay week (`wageWeek`, by default the week containing
+ * `today` and not approved).
  */
-export function planSync(parsed: ParseResult, snapshot: EmployeeSnapshot[], today: Date): SyncPlan {
+export function planSync(
+  parsed: ParseResult,
+  snapshot: EmployeeSnapshot[],
+  today: Date,
+  wageWeek: WageWeek = { start: getCurrentPayrollWeek(toISODate(today)).start, approved: false },
+): SyncPlan {
   const plan: SyncPlan = { creates: [], updates: [], unchangedCount: 0, skips: [], warnings: [], appOnly: [] }
 
   const rowsBySr = new Map<number, ParsedRow[]>()
@@ -134,7 +174,7 @@ export function planSync(parsed: ParseResult, snapshot: EmployeeSnapshot[], toda
     }
 
     if (matches.length === 1) {
-      planExisting(plan, row, matches[0], parsed.presentFields)
+      planExisting(plan, row, matches[0], parsed.presentFields, wageWeek)
     } else {
       planNew(plan, row, takenIds, today)
     }
@@ -149,7 +189,13 @@ export function planSync(parsed: ParseResult, snapshot: EmployeeSnapshot[], toda
   return plan
 }
 
-function planExisting(plan: SyncPlan, row: ParsedRow, employee: EmployeeSnapshot, presentFields: SheetOwnedField[]): void {
+function planExisting(
+  plan: SyncPlan,
+  row: ParsedRow,
+  employee: EmployeeSnapshot,
+  presentFields: SheetOwnedField[],
+  wageWeek: WageWeek,
+): void {
   const missing = row.requiredErrors.filter((e) => e.field === 'employeeName' || e.field === 'designation')
   if (missing.length > 0) {
     plan.skips.push(
@@ -158,10 +204,23 @@ function planExisting(plan: SyncPlan, row: ParsedRow, employee: EmployeeSnapshot
     return
   }
 
-  const update = planUpdate(row, employee, presentFields)
-  if (update.changes.length > 0) plan.updates.push(update)
-  else plan.unchangedCount++
-  plan.warnings.push(...existingWarnings(row, employee), ...fieldWarnings(row, employee.employeeId))
+  const changes = fieldChanges(row, employee, presentFields)
+  const { wage, warnings: wageWarnings } = planWage(row, employee, wageWeek)
+  if (changes.length > 0 || wage) {
+    const update: PlannedUpdate = {
+      rowNumber: row.rowNumber,
+      employeeDbId: employee.id,
+      employeeId: employee.employeeId,
+      employeeName: employee.employeeName,
+      changes,
+      ...(wage ? { wage } : {}),
+      warnings: row.warnings,
+    }
+    plan.updates.push(update)
+  } else {
+    plan.unchangedCount++
+  }
+  plan.warnings.push(...wageWarnings, ...statusWarnings(row, employee), ...fieldWarnings(row, employee.employeeId))
 }
 
 function planNew(plan: SyncPlan, row: ParsedRow, takenIds: Set<string>, today: Date): void {

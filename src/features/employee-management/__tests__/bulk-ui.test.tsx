@@ -10,6 +10,7 @@ vi.mock('@phosphor-icons/react', () => ({
   Warning: (props: Record<string, unknown>) => <span data-testid="icon-warning" {...props} />,
   SpinnerGap: (props: Record<string, unknown>) => <span data-testid="icon-spinner" {...props} />,
   CurrencyCircleDollar: (props: Record<string, unknown>) => <span data-testid="icon-currency-circle" {...props} />,
+  Lock: (props: Record<string, unknown>) => <span data-testid="icon-lock" {...props} />,
 }))
 
 // ─── Mock server actions ─────────────────────────────────────────────────────
@@ -408,5 +409,29 @@ describe('BulkRateDialog — validation', () => {
 
     await waitFor(() => expect(bulkUpdateHourlyRateAction).toHaveBeenCalledTimes(1))
     expect(vi.mocked(bulkUpdateHourlyRateAction).mock.calls[0][0]).toMatchObject({ newDailyWage: 800 })
+  })
+
+  it('while the sheet sync is on, shows the wage read-only with the sheet note and cannot submit', async () => {
+    render(
+      <BulkRateDialog
+        employees={[makeListItem()]}
+        onClose={onClose}
+        onComplete={onComplete}
+        sheetManaged
+      />
+    )
+
+    await waitFor(() => {
+      expect(screen.queryByText('Loading current wages...')).not.toBeInTheDocument()
+    })
+
+    expect(screen.getByTestId('bulk-rate-sheet-managed')).toHaveTextContent('Managed in the Employee Master sheet')
+    expect(screen.getByText('₹14000.00')).toBeInTheDocument()
+    const input = screen.getByPlaceholderText('0.00') as HTMLInputElement
+    expect(input.readOnly).toBe(true)
+    expect(input).toHaveAttribute('aria-readonly', 'true')
+    expect(screen.getByText('Update Daily Wages').closest('button')).toBeDisabled()
+    fireEvent.click(screen.getByText('Update Daily Wages'))
+    expect(bulkUpdateHourlyRateAction).not.toHaveBeenCalled()
   })
 })

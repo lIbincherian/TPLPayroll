@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
+import { closeWageRowAt } from '@/features/employee-management/lib/wage-effective-from'
 import { computeHourlyRate } from '@/features/employee-management/utils/wage'
 import { DATE_FIELDS } from '../lib/columns'
 import { parseSheet } from '../lib/parser'
@@ -9,6 +10,7 @@ import {
   SheetSyncError,
   type ApplySheetSyncResult,
   type FieldValue,
+  type PlannedWageChange,
   type SheetOwnedField,
   type SheetSourceMode,
   type SheetValues,
@@ -16,7 +18,7 @@ import {
   type SyncReport,
   type SyncTrigger,
 } from '../types/employee-sheet-sync.types'
-import { loadEmployeeSnapshot } from './snapshot.service'
+import { loadEmployeeSnapshot, loadWageWeek } from './snapshot.service'
 
 export const APPLY_TRANSACTION_TIMEOUT_MS = 60_000
 export const APPLY_MAX_WAIT_MS = 20_000
@@ -62,7 +64,7 @@ export async function applySyncPlan(input: ApplySyncInput): Promise<ApplySheetSy
       }
 
       const snapshot = await loadEmployeeSnapshot(tx)
-      const plan = planSync(parsed, snapshot, input.today)
+      const plan = planSync(parsed, snapshot, input.today, await loadWageWeek(tx))
       const planHash = hashPlan(plan)
       const report = toReport(plan, input)
 
@@ -160,9 +162,14 @@ async function writeUpdates(tx: Prisma.TransactionClient, plan: SyncPlan, runId:
   if (plan.updates.length === 0) return
 
   for (const update of plan.updates) {
+    if (update.changes.length === 0) continue
     const data: Record<string, unknown> = {}
     for (const change of update.changes) data[change.field] = toDbValue(change.field, change.new)
     await tx.employee.update({ where: { id: update.employeeDbId }, data: data as Prisma.EmployeeUpdateInput })
+  }
+
+  for (const update of plan.updates) {
+    if (update.wage) await writeWageChange(tx, update.employeeDbId, update.wage, runId)
   }
 
   await tx.auditLog.createMany({
@@ -170,7 +177,76 @@ async function writeUpdates(tx: Prisma.TransactionClient, plan: SyncPlan, runId:
       actionType: 'UPDATE',
       entityType: 'EMPLOYEE',
       entityId: update.employeeDbId,
-      detailsJson: toJson({ changeSource: 'SHEET_SYNC', runId, changes: update.changes }),
+      detailsJson: toJson({
+        changeSource: 'SHEET_SYNC',
+        runId,
+        changes: update.changes,
+        ...(update.wage ? { wage: update.wage } : {}),
+      }),
     })),
+  })
+}
+
+/**
+ * Applies the sheet's daily wage from the start of the current pay week. The plan was made inside this
+ * transaction, under the lock, so the open row is the one the planner saw.
+ */
+async function writeWageChange(
+  tx: Prisma.TransactionClient,
+  employeeDbId: string,
+  wage: PlannedWageChange,
+  runId: string,
+): Promise<void> {
+  const hourlyRate = computeHourlyRate(wage.new)
+  const effectiveFrom = new Date(`${wage.effectiveFrom}T00:00:00.000Z`)
+  const open = await tx.employeeWageHistory.findFirst({ where: { employeeId: employeeDbId, effectiveTo: null } })
+
+  let wageRowId: string
+  if (open && wage.replacesOpenRow) {
+    // The open row starts this pay week or later: the sheet's amount replaces it rather than adding a row.
+    wageRowId = open.id
+    await tx.employeeWageHistory.update({
+      where: { id: open.id },
+      data: { weeklySalary: wage.new, hourlyRate, changeSource: 'SHEET_SYNC', employeeImportBatchId: runId },
+    })
+  } else {
+    if (open) {
+      await tx.employeeWageHistory.update({
+        where: { id: open.id },
+        data: { effectiveTo: closeWageRowAt(effectiveFrom, open.effectiveFrom) },
+      })
+    }
+    wageRowId = randomUUID()
+    await tx.employeeWageHistory.create({
+      data: {
+        id: wageRowId,
+        employeeId: employeeDbId,
+        weeklySalary: wage.new,
+        hourlyRate,
+        effectiveFrom,
+        effectiveTo: null,
+        changeSource: 'SHEET_SYNC',
+        employeeImportBatchId: runId,
+      },
+    })
+  }
+
+  await tx.auditLog.create({
+    data: {
+      actionType: 'UPDATE',
+      entityType: 'WAGE_HISTORY',
+      entityId: wageRowId,
+      detailsJson: toJson({
+        employeeId: employeeDbId,
+        oldSalary: wage.old,
+        newSalary: wage.new,
+        oldHourlyRate: open ? Number(open.hourlyRate) : null,
+        newHourlyRate: hourlyRate,
+        effectiveFrom: wage.effectiveFrom,
+        replacedOpenRow: Boolean(open && wage.replacesOpenRow),
+        changeSource: 'SHEET_SYNC',
+        runId,
+      }),
+    },
   })
 }

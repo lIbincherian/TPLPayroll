@@ -125,6 +125,8 @@ export interface EmployeeSnapshot {
   isActive: boolean
   /** Daily wage of the open wage row; null when the employee has none. */
   openWage: number | null
+  /** Start date ('YYYY-MM-DD') of the open wage row; null when the employee has none. */
+  openWageFrom: string | null
   fields: Record<SheetOwnedField, FieldValue>
 }
 
@@ -146,12 +148,35 @@ export interface PlannedCreate {
   warnings: FieldWarning[]
 }
 
+/**
+ * The sheet's Salary (Daily) applied from the start of the current pay week. When the open wage row starts
+ * before that Thursday it is closed the day before and a new row opens; otherwise the open row's amount is
+ * replaced.
+ */
+export interface PlannedWageChange {
+  old: number | null
+  new: number
+  /** 'YYYY-MM-DD', the Thursday of the current IST pay week. */
+  effectiveFrom: string
+  replacesOpenRow: boolean
+}
+
+/** The pay week a sheet salary change applies from, and whether it is already approved. */
+export interface WageWeek {
+  /** 'YYYY-MM-DD', the Thursday of the current IST pay week. */
+  start: string
+  /** True when this week (or a later one) has an approved or revised payroll run. */
+  approved: boolean
+}
+
 export interface PlannedUpdate {
   rowNumber: number
   employeeDbId: string
   employeeId: string
   employeeName: string
   changes: FieldChange[]
+  /** Present only when the sheet salary differs from the open wage. */
+  wage?: PlannedWageChange
   warnings: FieldWarning[]
 }
 
@@ -175,7 +200,7 @@ export interface PlannedSkip {
 }
 
 export type RowWarning =
-  | { kind: 'SALARY_MISMATCH'; rowNumber: number; employeeId: string; sheet: number; app: number | null }
+  | { kind: 'WAGE_WEEK_APPROVED'; rowNumber: number; employeeId: string; sheet: number; app: number | null; weekStart: string }
   | { kind: 'STATUS_MISMATCH'; rowNumber: number; employeeId: string; sheet: boolean; app: boolean }
   | { kind: 'FIELD'; rowNumber: number; employeeId: string | null; warning: FieldWarning }
 
@@ -187,7 +212,7 @@ export interface AppOnlyEmployee {
 
 export interface SyncPlan {
   creates: PlannedCreate[]
-  /** Only employees with at least one change. */
+  /** Only employees with at least one field or wage change. */
   updates: PlannedUpdate[]
   unchangedCount: number
   skips: PlannedSkip[]

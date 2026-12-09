@@ -1,4 +1,10 @@
-import type { PlannedSkip, RowWarning, SheetOwnedField, SkipReason } from '../types/employee-sheet-sync.types'
+import type {
+  PlannedSkip,
+  PlannedWageChange,
+  RowWarning,
+  SheetOwnedField,
+  SkipReason,
+} from '../types/employee-sheet-sync.types'
 
 // People-facing wording for the preview dialog and the status line.
 
@@ -75,16 +81,38 @@ export function describeSkip(skip: PlannedSkip): string {
 
 export function describeWarning(warning: RowWarning): string {
   switch (warning.kind) {
-    case 'SALARY_MISMATCH':
-      return warning.app === null
-        ? `Sheet Salary (Daily) ₹${warning.sheet}, the app has no current wage. Not changed.`
-        : `Sheet Salary (Daily) ₹${warning.sheet}, app wage ₹${warning.app}. Not changed.`
+    case 'WAGE_WEEK_APPROVED':
+      return `Sheet Salary (Daily) ₹${warning.sheet}${warning.app === null ? '' : `, app wage ₹${warning.app}`}. Payroll for the week of ${formatDay(warning.weekStart)} is already approved, so the wage was not changed.`
     case 'STATUS_MISMATCH':
       return `Sheet says ${warning.sheet ? 'Active' : 'Inactive'}, the app says ${warning.app ? 'Active' : 'Inactive'}. Not changed.`
     case 'FIELD':
+      if (warning.warning.reason === 'INVALID_SALARY') {
+        return warning.warning.raw === ''
+          ? 'Salary (Daily) is empty. Wage left unchanged.'
+          : `Salary (Daily): "${warning.warning.raw}" is not a daily amount. Wage left unchanged.`
+      }
       return warning.warning.reason === 'INVALID_DATE'
         ? `${warning.warning.header}: "${warning.warning.raw}" is not a date (day first). Field left unchanged.`
         : `${warning.warning.header}: "${warning.warning.raw}" was not understood. ${warning.warning.reason === 'INVALID_ACTIVE' ? 'Active or Inactive expected.' : ''}`.trim()
+  }
+}
+
+/** 'YYYY-MM-DD' as '3 Dec 2026'. */
+export function formatDay(iso: string): string {
+  return new Date(`${iso}T00:00:00.000Z`).toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+}
+
+/** '₹800 → ₹880 from 3 Dec 2026'. The arrow is left to the caller so it can be marked up. */
+export function describeWageChange(wage: PlannedWageChange): { old: string; new: string; from: string } {
+  return {
+    old: wage.old === null ? '(none)' : `₹${wage.old}`,
+    new: `₹${wage.new}`,
+    from: `from ${formatDay(wage.effectiveFrom)}`,
   }
 }
 
