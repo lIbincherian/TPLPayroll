@@ -20,6 +20,17 @@ export const UNUSUAL_DAY_MIN_HOURS = 4
  */
 export const UNUSUAL_SINGLE_PAIR_MAX_HOURS = 9
 
+/**
+ * The usual lunch break. "Add lunch break" splits a day's single long pair around it when the employee
+ * did not punch out and back in for lunch (#74). Fixed for now; making it a setting is a follow-up.
+ */
+export const LUNCH_BREAK_START = '13:00'
+export const LUNCH_BREAK_END = '14:00'
+/** The note on each punch the bulk lunch-break action inserts, so it can be told apart from device punches. */
+export const LUNCH_BREAK_NOTE = 'Lunch break added (bulk)'
+/** Most days one bulk lunch-break action may change: a week has 7 days, so this covers about 70 employees. */
+export const LUNCH_BREAK_MAX_DAYS = 500
+
 export const IST_TIME_ZONE = 'Asia/Kolkata'
 
 export const API_FETCH_TIMEOUT_MS = 45000

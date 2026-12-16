@@ -5,6 +5,8 @@ import { z } from 'zod'
 import {
   AttendanceSyncError,
   type ActionResult,
+  type AddLunchBreaksInput,
+  type AddLunchBreaksResult,
   type ApprovalSummary,
   type StatusChangeSummary,
   type AttendanceWeekListItem,
@@ -28,7 +30,8 @@ import {
   setEmployeeDecision,
   unignoreCode,
 } from '../services/employee-check.service'
-import { getPunchReview, savePunchEdit } from '../services/punch-review.service'
+import { addLunchBreaks, getPunchReview, savePunchEdit } from '../services/punch-review.service'
+import { LUNCH_BREAK_MAX_DAYS } from '../lib/constants'
 import { getPullWarning, pullNow } from '../services/sync.service'
 import { approveWeek, getApprovalSummary, reopenWeek } from '../services/week-approval.service'
 import { listAttendanceWeeks } from '../services/week-list.service'
@@ -90,6 +93,15 @@ const savePunchEditSchema = z.object({
   pairs: z
     .array(z.object({ pairIndex: z.number().int().min(0).max(1000), in: punchSideSchema, out: punchSideSchema }))
     .max(100),
+})
+
+const addLunchBreaksSchema = z.object({
+  weekId: isoDate,
+  mode: reviewModeSchema,
+  days: z
+    .array(z.object({ employeeId: id, date: isoDate, baseSignature: z.string().min(1).max(64) }))
+    .min(1)
+    .max(LUNCH_BREAK_MAX_DAYS),
 })
 
 const ignoreScopeSchema = z.enum(['WEEK', 'ALWAYS'])
@@ -242,6 +254,16 @@ export async function savePunchEditAction(input: SavePunchEditInput): Promise<Ac
   if (!parsed.success) return invalid()
   try {
     return ok(await savePunchEdit(parsed.data))
+  } catch (e) {
+    return handleError(e)
+  }
+}
+
+export async function addLunchBreaksAction(input: AddLunchBreaksInput): Promise<ActionResult<AddLunchBreaksResult>> {
+  const parsed = addLunchBreaksSchema.safeParse(input)
+  if (!parsed.success) return invalid()
+  try {
+    return ok(await addLunchBreaks(parsed.data))
   } catch (e) {
     return handleError(e)
   }
