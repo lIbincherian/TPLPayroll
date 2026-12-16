@@ -10,6 +10,7 @@ import {
   ArrowRight,
   ArrowsMerge,
   CheckCircle,
+  ForkKnife,
   Lock,
   MagnifyingGlass,
   PencilSimple,
@@ -49,6 +50,7 @@ import type {
 } from '../types/attendance-sync.types'
 import { ApproveWeekDialog, type ApproveResult } from './ApproveWeekDialog'
 import { CorrectionBanner } from './CorrectionBanner'
+import { findLunchBreakCandidates, LunchBreakDialog } from './LunchBreakDialog'
 import { DayEditorSheet, type DayReload, type SaveReport } from './DayEditorSheet'
 import { cellKey, PunchGridTable } from './PunchGridTable'
 import { PunchMobileList } from './PunchMobileList'
@@ -67,9 +69,22 @@ interface FilterBarProps {
   showEmployeeCheck: boolean
   onFilter: (filter: GridFilter) => void
   onSearch: (value: string) => void
+  /** "One pair over 9 hours" days that "Add lunch break" offers; the button shows when this is set and above 0. */
+  lunchBreakDays?: number
+  onAddLunchBreak?: () => void
 }
 
-function FilterBar({ review, filter, search, showNeedsFixing, showEmployeeCheck, onFilter, onSearch }: FilterBarProps) {
+function FilterBar({
+  review,
+  filter,
+  search,
+  showNeedsFixing,
+  showEmployeeCheck,
+  onFilter,
+  onSearch,
+  lunchBreakDays = 0,
+  onAddLunchBreak,
+}: FilterBarProps) {
   const { counts } = review
   const count = (value: number) => <span className="font-mono tabular-nums">{value}</span>
 
@@ -108,6 +123,19 @@ function FilterBar({ review, filter, search, showNeedsFixing, showEmployeeCheck,
           className="h-8 w-52 rounded-full border border-zinc-200 bg-white pl-8 pr-3 text-xs text-zinc-900 outline-none transition-colors placeholder:text-zinc-500 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
         />
       </label>
+
+      {onAddLunchBreak && lunchBreakDays > 0 && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 rounded-full text-xs"
+          onClick={onAddLunchBreak}
+          data-testid="add-lunch-break-button"
+        >
+          <ForkKnife size={14} />
+          Add lunch break <span className="font-mono tabular-nums text-zinc-500">{lunchBreakDays}</span>
+        </Button>
+      )}
 
       <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1">
         <ul className="hidden items-center gap-3 text-[11px] text-zinc-500 xl:flex" aria-label="Legend">
@@ -239,6 +267,7 @@ export function PunchReviewGrid(props: PunchReviewGridProps) {
   const [failedDays, setFailedDays] = useState<ReadonlySet<string>>(() => new Set())
   const [approveOpen, setApproveOpen] = useState(false)
   const [reopenOpen, setReopenOpen] = useState(false)
+  const [lunchOpen, setLunchOpen] = useState(false)
   const [changedDays, setChangedDays] = useState<number | null>(null)
   const [lockedFetched, setLockedFetched] = useState<{ key: string; summary: ApprovalSummary } | null>(null)
 
@@ -469,6 +498,8 @@ export function PunchReviewGrid(props: PunchReviewGridProps) {
 
   // ── Header pieces ───────────────────────────────────────────────────────────
 
+  const lunchBreakDays = useMemo(() => findLunchBreakCandidates(review).length, [review])
+
   const blockerLines = describeBlockers(review)
   const approveLabel = isCorrection ? 'Approve punches' : 'Approve week'
   const approveDisabled = !review.approval.canApprove
@@ -660,6 +691,8 @@ export function PunchReviewGrid(props: PunchReviewGridProps) {
           showEmployeeCheck={!locked && !isCorrection}
           onFilter={setFilter}
           onSearch={setSearch}
+          lunchBreakDays={locked ? 0 : lunchBreakDays}
+          onAddLunchBreak={locked ? undefined : () => setLunchOpen(true)}
         />
       </div>
 
@@ -722,6 +755,18 @@ export function PunchReviewGrid(props: PunchReviewGridProps) {
       />
 
       <ReopenWeekDialog open={reopenOpen} onOpenChange={setReopenOpen} onConfirm={confirmReopen} />
+
+      {!locked && (
+        <LunchBreakDialog
+          open={lunchOpen}
+          onOpenChange={setLunchOpen}
+          review={review}
+          onApplied={(result) => {
+            setReview((current) => ({ ...result.review, lastSavedAt: result.applied.length > 0 ? result.savedAt : current.lastSavedAt }))
+            if (result.applied.length > 0) refreshChangedDays(600)
+          }}
+        />
+      )}
     </div>
   )
 }

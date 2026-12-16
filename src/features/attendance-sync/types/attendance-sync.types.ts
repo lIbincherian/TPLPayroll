@@ -368,6 +368,29 @@ export interface SavePunchEditResult {
   savedAt: string
 }
 
+/** One day the bulk lunch-break action is asked to split, at the version the list showed. */
+export interface LunchBreakDayInput {
+  employeeId: string
+  date: ISODate
+  baseSignature: string
+}
+
+export interface AddLunchBreaksInput {
+  weekId: ISODate
+  mode: ReviewMode
+  days: LunchBreakDayInput[]
+}
+
+export interface AddLunchBreaksResult {
+  /** Days that were split: `before` and `after` as punch cells ("08:00–18:00" → "08:00–13:00, 14:00–18:00"). */
+  applied: Array<{ employeeId: string; date: ISODate; before: string; after: string }>
+  /** Days left as they were, with why. Nothing is written for them. */
+  skipped: Array<{ employeeId: string; date: ISODate; message: string }>
+  /** The review after the saves, read once they are committed. */
+  review: PunchReview
+  savedAt: string
+}
+
 export type DayValidation =
   | { valid: true }
   | {
