@@ -15,6 +15,13 @@ export interface DailyAttendanceRow {
 
 export type SlipAttendanceSource = 'EXCEL' | 'ETIMEOFFICE'
 
+/** One approved adjustment applied in the slip's week, listed under its Additions or Deductions total. */
+export interface SlipAdjustmentLine {
+  type: 'ADDITION' | 'DEDUCTION'
+  reason: string
+  amount: number
+}
+
 export interface PayrollSlipData {
   employeeCode: string
   employeeName: string
@@ -38,6 +45,11 @@ export interface PayrollSlipData {
   grossPay: number
   additions: number
   deductions: number
+  /**
+   * Itemised additions and deductions; each type's lines sum to its total. Absent or empty when the
+   * employee had none that week, and on snapshots from before it existed: the slip then shows only totals.
+   */
+  adjustmentLines?: SlipAdjustmentLine[]
   netPayable: number
   generatedAt: string        // ISO string
 }
