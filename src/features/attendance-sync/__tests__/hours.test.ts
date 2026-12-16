@@ -111,6 +111,62 @@ describe('isUnusualDay (US-12.16)', () => {
   })
 })
 
+describe('isUnusualDay on Sundays (#75)', () => {
+  // 2026-12-13 is a Sunday, 2026-12-14 a Monday.
+  const SUNDAY = '2026-12-13'
+  const MONDAY = '2026-12-14'
+
+  it('does not flag a short Sunday meeting', () => {
+    expect(isUnusualDay([pair('10:00', '12:00')], SUNDAY)).toEqual({ unusual: false, reason: null })
+  })
+
+  it('does not flag a multi-pair Sunday under 4 hours', () => {
+    expect(isUnusualDay([pair('09:00', '10:00'), pair('11:00', '12:00')], SUNDAY).unusual).toBe(false)
+  })
+
+  it('still flags a Monday under 4 hours', () => {
+    expect(isUnusualDay([pair('10:00', '12:00')], MONDAY)).toEqual({
+      unusual: true,
+      reason: 'Under 4 hours (2.00)',
+    })
+  })
+
+  it('still flags every other weekday under 4 hours', () => {
+    for (const date of ['2026-12-10', '2026-12-11', '2026-12-12', '2026-12-15', '2026-12-16']) {
+      expect(isUnusualDay([pair('10:00', '12:00')], date).unusual).toBe(true)
+    }
+  })
+
+  it('still flags a Sunday with a single pair over 9 hours', () => {
+    expect(isUnusualDay([pair('06:00', '15:30')], SUNDAY)).toEqual({
+      unusual: true,
+      reason: 'One pair over 9 hours (06:00–15:30)',
+    })
+  })
+
+  it('buildDayView passes the date through: Sunday short day is not unusual, hours unchanged', () => {
+    const rows = [
+      row('a', 0, 'IN', '10:00', '10:00'),
+      row('b', 0, 'OUT', '12:00', '12:00'),
+    ]
+    const sunday = buildDayView(SUNDAY, rows)
+    expect(sunday.isUnusual).toBe(false)
+    expect(sunday.unusualReason).toBeNull()
+    expect(sunday.totalHours).toBe(2)
+
+    const monday = buildDayView(MONDAY, rows)
+    expect(monday.isUnusual).toBe(true)
+    expect(monday.totalHours).toBe(2)
+  })
+
+  it('buildDayView still lists an incomplete Sunday under Needs fixing', () => {
+    const rows = [row('a', 0, 'IN', '10:00', '10:00')]
+    const view = buildDayView(SUNDAY, rows)
+    expect(view.incomplete).toBe(true)
+    expect(view.isUnusual).toBe(false)
+  })
+})
+
 describe('validateDayPairs (US-12.18)', () => {
   it('rejects an invalid time', () => {
     const result = validateDayPairs([{ in: '25:00', out: '26:00' }])
