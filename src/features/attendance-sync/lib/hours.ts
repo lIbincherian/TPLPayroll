@@ -39,12 +39,25 @@ export function calculateDailyHours(pairs: CompletePair[]): {
   }
 }
 
-/** A complete day under UNUSUAL_DAY_MIN_HOURS, or with a single pair over UNUSUAL_SINGLE_PAIR_MAX_HOURS, is highlighted. */
-export function isUnusualDay(pairs: CompletePair[]): { unusual: boolean; reason: string | null } {
+/** Sunday, for an ISO `YYYY-MM-DD` date read as UTC midnight (the same way constants.ts counts days). */
+export function isSunday(date: ISODate): boolean {
+  return new Date(`${date}T00:00:00Z`).getUTCDay() === 0
+}
+
+/**
+ * A complete day under UNUSUAL_DAY_MIN_HOURS, or with a single pair over UNUSUAL_SINGLE_PAIR_MAX_HOURS, is highlighted.
+ * Sunday is a non-working day with a short paid meeting, so the under-hours rule does not apply to it;
+ * the long-pair rule still does. Only the highlight changes: hours and pay are calculated the same.
+ */
+export function isUnusualDay(
+  pairs: CompletePair[],
+  date?: ISODate,
+): { unusual: boolean; reason: string | null } {
   if (pairs.length === 0) return { unusual: false, reason: null }
 
   const minutes = totalMinutes(pairs)
-  if (minutes < UNUSUAL_DAY_MIN_HOURS * 60) {
+  const sunday = date !== undefined && isSunday(date)
+  if (!sunday && minutes < UNUSUAL_DAY_MIN_HOURS * 60) {
     return { unusual: true, reason: `Under ${UNUSUAL_DAY_MIN_HOURS} hours (${round2(minutes / 60).toFixed(2)})` }
   }
 
@@ -218,7 +231,7 @@ export function buildDayView(date: ISODate, rows: StoredPunchRow[]): DayView {
 
   const hours = calculateDailyHours(completePairs)
   // Only complete days are highlighted as unusual; an incomplete day is already under Needs fixing.
-  const unusual = incomplete ? { unusual: false, reason: null } : isUnusualDay(completePairs)
+  const unusual = incomplete ? { unusual: false, reason: null } : isUnusualDay(completePairs, date)
 
   return {
     date,
