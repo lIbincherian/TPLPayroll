@@ -1,7 +1,8 @@
 import { randomUUID } from 'crypto'
 import type { AttendanceUpload, PayrollCorrectionSession, PayrollRun, Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
-import { TRANSACTION_TIMEOUT_MS } from '../lib/constants'
+import { LUNCH_BREAK_END, LUNCH_BREAK_MAX_DAYS, LUNCH_BREAK_NOTE, LUNCH_BREAK_START, TRANSACTION_TIMEOUT_MS } from '../lib/constants'
+import { planLunchBreak } from '../lib/lunch-break'
 import { buildDayView, validateDayPairs } from '../lib/hours'
 import { getReviewGridEmployees } from '../lib/matching'
 import {
@@ -18,6 +19,8 @@ import { normalizeTimeInput, round2 } from '../lib/time'
 import { getWeekDates, hasWeekEnded, toUtcDate, todayInIST } from '../lib/week'
 import {
   AttendanceSyncError,
+  type AddLunchBreaksInput,
+  type AddLunchBreaksResult,
   type DayView,
   type EmployeeDecisionValue,
   type EmployeeLite,
@@ -624,6 +627,199 @@ export async function savePunchEdit(input: SavePunchEditInput): Promise<SavePunc
     counts: review.counts,
     totals: review.totals,
     approval: review.approval,
+    savedAt: new Date().toISOString(),
+  }
+}
+
+/** Shown for a day of the lunch-break list that changed after the list was opened. */
+const LUNCH_DAY_CHANGED_MESSAGE = 'The day was changed somewhere else after you opened this list. Open it again to review.'
+
+/**
+ * "Add lunch break" (#74): split each chosen day's single long pair around LUNCH_BREAK_START–LUNCH_BREAK_END.
+ * `IN–OUT` becomes `IN–13:00, 14:00–OUT`: the device punches keep their times, the OUT moves to a new pair,
+ * and two MANUAL punches (13:00 OUT, 14:00 IN) carrying LUNCH_BREAK_NOTE are added. Each write is audited
+ * like a single edit in the day editor.
+ *
+ * The same rules as savePunchEdit apply: the live week must be in REVIEW (a correction must be in progress),
+ * everything runs in one transaction that first locks the week's row, and a correction's draft revision is
+ * cleared when anything changes. Each day is checked under the lock against the signature the list was built
+ * from and re-planned from the punches read there; a day that changed, left the review, or no longer splits
+ * cleanly is skipped with the reason and nothing is written for it. Other days still go ahead.
+ */
+export async function addLunchBreaks(input: AddLunchBreaksInput): Promise<AddLunchBreaksResult> {
+  const { upload, week } = await requireApiWeek(input.weekId)
+  const { mode } = input
+
+  if (mode.kind === 'CORRECTION') {
+    await requireActiveSession(mode, upload)
+  } else if (upload.status !== 'REVIEW') {
+    throw new AttendanceSyncError('WEEK_LOCKED', 'This week is locked. Reopen it to edit punches.')
+  }
+
+  if (input.days.length === 0) {
+    throw new AttendanceSyncError('VALIDATION_ERROR', 'Choose at least one day.')
+  }
+  if (input.days.length > LUNCH_BREAK_MAX_DAYS) {
+    throw new AttendanceSyncError('VALIDATION_ERROR', `Choose at most ${LUNCH_BREAK_MAX_DAYS} days at a time.`)
+  }
+  const weekDates = new Set(getWeekDates(week))
+  const seen = new Set<string>()
+  for (const day of input.days) {
+    if (!weekDates.has(day.date)) {
+      throw new AttendanceSyncError('VALIDATION_ERROR', 'That date is not in this payroll week.')
+    }
+    const key = `${day.employeeId}|${day.date}`
+    if (seen.has(key)) throw new AttendanceSyncError('VALIDATION_ERROR', 'A day appears twice.')
+    seen.add(key)
+  }
+
+  const correctionId = mode.kind === 'CORRECTION' ? mode.correctionId : null
+  const applied: AddLunchBreaksResult['applied'] = []
+  const skipped: AddLunchBreaksResult['skipped'] = []
+
+  await prisma.$transaction(
+    async (tx) => {
+      const locked = await lockWeekRow(tx, { id: upload.id })
+      if (!locked) throw new AttendanceSyncError('WEEK_NOT_READY', 'No attendance has been loaded for this week.')
+
+      let session: PayrollCorrectionSession | null = null
+      if (mode.kind === 'CORRECTION') {
+        session = await requireActiveSession(mode, upload, tx)
+      } else {
+        if (locked.status !== 'REVIEW') {
+          throw new AttendanceSyncError('WEEK_LOCKED', 'This week is locked. Reopen it to edit punches.')
+        }
+        assertNotSyncing(locked)
+      }
+
+      // The grid membership check is per employee; each is read once.
+      const employees = new Map<string, Awaited<ReturnType<typeof requireGridEmployee>> | null>()
+
+      for (const target of input.days) {
+        const skip = (message: string) => skipped.push({ employeeId: target.employeeId, date: target.date, message })
+
+        let employee = employees.get(target.employeeId)
+        if (employee === undefined) {
+          try {
+            employee = await requireGridEmployee(tx, upload, week, target.employeeId, mode)
+          } catch (error) {
+            if (!(error instanceof AttendanceSyncError) || error.code !== 'EMPLOYEE_NOT_FOUND') throw error
+            employee = null
+          }
+          employees.set(target.employeeId, employee)
+        }
+        if (!employee) {
+          skip("The employee is no longer in this week's review.")
+          continue
+        }
+
+        const punchDate = toUtcDate(target.date)
+        const where = { attendanceUploadId: upload.id, correctionId, employeeId: target.employeeId, punchDate }
+        const rows = (await tx.attendancePunch.findMany({ where, select: PUNCH_SELECT })) as PunchRecord[]
+        if (punchSetSignature(rows) !== target.baseSignature) {
+          skip(LUNCH_DAY_CHANGED_MESSAGE)
+          continue
+        }
+
+        const plan = planLunchBreak(buildDayView(target.date, rows))
+        if (!plan.ok) {
+          skip(plan.message)
+          continue
+        }
+
+        const outRow = rows.find((row) => row.id === plan.outPunchId)
+        if (!outRow) {
+          skip(LUNCH_DAY_CHANGED_MESSAGE)
+          continue
+        }
+        // After every stored slot of the day, including deleted ones, so no slot is shared.
+        const newPairIndex = Math.max(...rows.map((row) => row.pairIndex)) + 1
+        const who = `${employee.employeeName} (${employee.employeeId}) on ${target.date}`
+        const details = (pairIndex: number, position: 'IN' | 'OUT') => ({
+          weekStart: week.start,
+          employeeId: employee.id,
+          employeeCode: employee.employeeId,
+          employeeName: employee.employeeName,
+          date: target.date,
+          pairIndex,
+          position,
+          bulk: 'LUNCH_BREAK',
+          ...(correctionId ? { correctionId } : {}),
+        })
+
+        // The OUT punch moves to the new pair unchanged; the break is two hand-entered punches.
+        await tx.attendancePunch.update({ where: { id: outRow.id }, data: { pairIndex: newPairIndex } })
+        await auditEntry(
+          {
+            actionType: 'UPDATE',
+            entityType: 'ATTENDANCE_PUNCH',
+            entityId: outRow.id,
+            details: {
+              summary: `Moved OUT ${outRow.currentTime} after the lunch break for ${who}`,
+              ...details(newPairIndex, 'OUT'),
+              oldPairIndex: outRow.pairIndex,
+              old: { time: outRow.currentTime, note: outRow.note },
+              new: { time: outRow.currentTime, note: outRow.note },
+            },
+          },
+          tx,
+        )
+
+        const inserts = [
+          { pairIndex: plan.pairIndex, position: 'OUT' as const, time: LUNCH_BREAK_START },
+          { pairIndex: newPairIndex, position: 'IN' as const, time: LUNCH_BREAK_END },
+        ]
+        for (const insert of inserts) {
+          const id = randomUUID()
+          await tx.attendancePunch.create({
+            data: {
+              id,
+              attendanceUploadId: upload.id,
+              correctionId,
+              employeeId: target.employeeId,
+              empCode: codeFor(employee.employeeId),
+              empName: null,
+              matchStatus: 'MATCHED',
+              punchDate,
+              pairIndex: insert.pairIndex,
+              position: insert.position,
+              source: 'MANUAL',
+              originalTime: null,
+              currentTime: insert.time,
+              note: LUNCH_BREAK_NOTE,
+            },
+          })
+          await auditEntry(
+            {
+              actionType: 'CREATE',
+              entityType: 'ATTENDANCE_PUNCH',
+              entityId: id,
+              details: {
+                summary: `Added ${insert.position} ${insert.time} (lunch break) for ${who}`,
+                ...details(insert.pairIndex, insert.position),
+                old: null,
+                new: { time: insert.time, note: LUNCH_BREAK_NOTE },
+              },
+            },
+            tx,
+          )
+        }
+
+        applied.push({ employeeId: target.employeeId, date: target.date, before: plan.before, after: plan.after })
+      }
+
+      // The punches changed, so a draft revision calculated from the earlier ones is stale.
+      if (session && applied.length > 0) {
+        await tx.payrollCorrectionSession.update({ where: { id: session.id }, data: { draftRevisionId: null } })
+      }
+    },
+    { timeout: TRANSACTION_TIMEOUT_MS },
+  )
+
+  return {
+    applied,
+    skipped,
+    review: await getPunchReview(input.weekId, mode),
     savedAt: new Date().toISOString(),
   }
 }
