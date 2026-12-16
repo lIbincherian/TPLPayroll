@@ -14,6 +14,7 @@ import { formatPunchesCell, pairsFromStoredPunches } from '@/features/attendance
 import { isoWeekOf, paymentReference, toISODate } from '@/features/attendance-sync/lib/week'
 import { formatNetPay, isWholeRupees } from '@/features/payroll-generation/lib/format-net-pay'
 import { formatBankDetails, formatWhatsappDigits } from '@/features/payroll-generation/lib/summary-fields'
+import { buildSlipAdjustmentLines, type SlipAdjustmentApplication } from './slip-adjustments'
 
 export { formatBankDetails }
 
@@ -113,6 +114,15 @@ export function formatHours(hours: number): string {
   return hours.toFixed(2)
 }
 
+/** Free text for a PDF cell: unchanged without a ₹, otherwise split so each ₹ is drawn with the amount font. */
+export function withRupeeFont(text: string): string | Array<string | { text: string; font: string }> {
+  if (!text.includes('₹')) return text
+  return text
+    .split(/(₹)/)
+    .filter((part) => part !== '')
+    .map((part) => (part === '₹' ? { text: part, font: AMOUNT_FONT } : part))
+}
+
 export function buildSlipData(params: {
   runEmployee: {
     id: string
@@ -158,6 +168,8 @@ export function buildSlipData(params: {
   attendanceSource?: SlipAttendanceSource
   /** Complete punch pairs keyed by `${employee.id}|${YYYY-MM-DD}`. Only read for ETIMEOFFICE weeks. */
   punchPairsByEmployeeDate?: Map<string, Array<{ in: string; out: string }>>
+  /** This employee's approved, non-reversed adjustment applications for the revision being printed. */
+  adjustmentApplications?: SlipAdjustmentApplication[]
 }): PayrollSlipData {
   const {
     runEmployee,
@@ -169,6 +181,7 @@ export function buildSlipData(params: {
     generatedAt,
     attendanceSource,
     punchPairsByEmployeeDate,
+    adjustmentApplications,
   } = params
   const { employee } = runEmployee
 
@@ -211,6 +224,17 @@ export function buildSlipData(params: {
   const netPayable = toNum(runEmployee.netPayable)
   const grossPay = regularPay + overtimePay
 
+  const { lines: adjustmentLines, mismatched } = buildSlipAdjustmentLines(adjustmentApplications ?? [], {
+    additions,
+    deductions,
+  })
+  if (mismatched.length > 0) {
+    // The stored totals are what was paid; a breakdown that disagrees is left off rather than printed.
+    console.warn(
+      `[payslip] ${mismatched.join(' and ')} breakdown does not add up to the stored total for employee ${employee.id} in run ${payrollRunId}; showing the total only`,
+    )
+  }
+
   return {
     employeeCode: employee.employeeId,
     employeeName: employee.employeeName,
@@ -233,6 +257,7 @@ export function buildSlipData(params: {
     grossPay,
     additions,
     deductions,
+    ...(adjustmentLines.length > 0 ? { adjustmentLines } : {}),
     netPayable,
     generatedAt: generatedAt.toISOString(),
   }
@@ -714,6 +739,28 @@ export async function generatePayrollSlipPdf(slip: PayrollSlipData): Promise<Buf
     ],
   ]
 
+  // Each approved adjustment of the week, indented under its total. The reason wraps inside the '*' column;
+  // a ₹ typed into a reason is drawn with the amount font, which has the glyph.
+  const adjustmentRows = (type: 'ADDITION' | 'DEDUCTION') =>
+    (slip.adjustmentLines ?? [])
+      .filter((line) => line.type === type)
+      .map((line) => [
+        {
+          text: withRupeeFont(line.reason),
+          font: 'Helvetica',
+          fontSize: 8,
+          color: '#555555',
+          margin: [12, 0, 0, 0],
+        },
+        {
+          text: type === 'ADDITION' ? formatCurrencyPdf(line.amount) : `(${formatCurrencyPdf(line.amount)})`,
+          font: AMOUNT_FONT,
+          alignment: 'right',
+          fontSize: 8,
+          color: '#555555',
+        },
+      ])
+
   const earningsTableBody = [
     [
       { text: 'Description', style: 'tableHeader' },
@@ -749,10 +796,12 @@ export async function generatePayrollSlipPdf(slip: PayrollSlipData): Promise<Buf
       { text: 'Additions', font: 'Helvetica' },
       { text: formatCurrencyPdf(slip.additions), font: AMOUNT_FONT, alignment: 'right' },
     ],
+    ...adjustmentRows('ADDITION'),
     [
       { text: 'Deductions', font: 'Helvetica' },
       { text: `(${formatCurrencyPdf(slip.deductions)})`, font: AMOUNT_FONT, alignment: 'right' },
     ],
+    ...adjustmentRows('DEDUCTION'),
     [
       { text: 'NET PAYABLE', font: 'Helvetica', bold: true, fontSize: 10 },
       { text: formatNetPayPdf(slip.netPayable), font: AMOUNT_FONT, alignment: 'right', bold: true, fontSize: 10 },
@@ -950,6 +999,33 @@ export async function generatePayrollSlipsZip(
       ? await loadPunchPairs(upload.id, employeeIds)
       : undefined
 
+  // The adjustments the printed revision applied: approved, not reversed, linked to this run and revision.
+  // Approval links every applied row to the run's current revision, so these are the rows behind the totals.
+  const adjustmentApplications = payrollRevisionId
+    ? await prisma.payrollAdjustmentApplication.findMany({
+        where: {
+          payrollRunId: run.id,
+          payrollRevisionId,
+          payrollWeekStartDate: run.payrollWeekStartDate,
+          employeeId: { in: employeeIds },
+          approvalStatus: 'APPROVED',
+          isReversed: false,
+        },
+        select: {
+          employeeId: true,
+          appliedAmount: true,
+          payrollAdjustment: { select: { adjustmentType: true, reason: true, createdAt: true } },
+        },
+      })
+    : []
+  const adjustmentsByEmployee = new Map<string, SlipAdjustmentApplication[]>()
+  for (const application of adjustmentApplications) {
+    adjustmentsByEmployee.set(application.employeeId, [
+      ...(adjustmentsByEmployee.get(application.employeeId) ?? []),
+      application,
+    ])
+  }
+
   const slips: PayrollSlipData[] = run.runEmployees.map((runEmployee) =>
     buildSlipData({
       runEmployee: {
@@ -986,6 +1062,7 @@ export async function generatePayrollSlipsZip(
       generatedAt,
       attendanceSource,
       punchPairsByEmployeeDate,
+      adjustmentApplications: adjustmentsByEmployee.get(runEmployee.employee.id) ?? [],
     }),
   )
 

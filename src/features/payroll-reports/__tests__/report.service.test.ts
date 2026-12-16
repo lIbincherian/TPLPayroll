@@ -55,6 +55,9 @@ vi.mock('@/lib/prisma', () => ({
     attendancePunch: {
       findMany: vi.fn(),
     },
+    payrollAdjustmentApplication: {
+      findMany: vi.fn(),
+    },
     invoiceSnapshot: {
       deleteMany: vi.fn(),
       createMany: vi.fn(),
@@ -84,6 +87,7 @@ import {
   AMOUNT_FONT,
 } from '@/features/payroll-reports/services/report.service'
 import { ReportServiceError, type PayrollSlipData } from '@/features/payroll-reports/types/report.types'
+import { buildSlipAdjustmentLines } from '@/features/payroll-reports/services/slip-adjustments'
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -1042,6 +1046,7 @@ describe('generatePayrollSlipsZip', () => {
     // An Excel-era week: the zip keeps the six-column slot layout and loads no punches.
     vi.mocked(prisma.attendanceUpload.findFirst).mockResolvedValue({ id: 'upload-uuid-1', source: 'EXCEL' } as never)
     vi.mocked(prisma.attendancePunch.findMany).mockResolvedValue([])
+    vi.mocked(prisma.payrollAdjustmentApplication.findMany).mockResolvedValue([])
     vi.mocked(prisma.$transaction).mockResolvedValue([{ count: 0 }, { count: 1 }])
   })
 
@@ -1270,5 +1275,249 @@ describe('markInvoiceSnapshotsCleaned', () => {
         temporaryFileDeletedAt: expect.any(Date),
       }),
     })
+  })
+})
+
+// ── #73: the payslip itemises each approved adjustment applied that week ──
+
+function adjustmentApp(over: {
+  type: 'ADDITION' | 'DEDUCTION'
+  reason: string
+  amount: number
+  createdAt?: string
+  employeeId?: string
+}) {
+  return {
+    employeeId: over.employeeId ?? 'emp-uuid-1',
+    appliedAmount: over.amount,
+    payrollAdjustment: {
+      adjustmentType: over.type,
+      reason: over.reason,
+      createdAt: new Date(over.createdAt ?? '2025-03-01T00:00:00.000Z'),
+    },
+  }
+}
+
+/** The payslip's Description | Amount table, as label / amount text pairs. */
+async function earningsRows(slip: PayrollSlipData) {
+  const docDef = (await captureDocDef(() => generatePayrollSlipPdf(slip))) as { content: Array<{ table?: PdfTable }> }
+  const node = docDef.content.find((c) => c.table?.body?.[0]?.[0]?.text === 'Description')
+  if (!node?.table) throw new Error('Earnings table not found in the slip document')
+  return node.table.body.slice(1).map((row) => ({
+    label: plainText(row[0].text),
+    amount: plainText(row[1].text),
+    cells: row,
+  }))
+}
+
+describe('buildSlipAdjustmentLines', () => {
+  it('lists each application with its type, reason and amount, additions first, oldest first', () => {
+    const { lines, mismatched } = buildSlipAdjustmentLines(
+      [
+        adjustmentApp({ type: 'DEDUCTION', reason: 'Uniform', amount: 250, createdAt: '2025-03-02T00:00:00Z' }),
+        adjustmentApp({ type: 'DEDUCTION', reason: 'Advance recovery', amount: 1000, createdAt: '2025-02-01T00:00:00Z' }),
+        adjustmentApp({ type: 'ADDITION', reason: 'Festival bonus', amount: 500 }),
+      ],
+      { additions: 500, deductions: 1250 },
+    )
+
+    expect(mismatched).toEqual([])
+    expect(lines).toEqual([
+      { type: 'ADDITION', reason: 'Festival bonus', amount: 500 },
+      { type: 'DEDUCTION', reason: 'Advance recovery', amount: 1000 },
+      { type: 'DEDUCTION', reason: 'Uniform', amount: 250 },
+    ])
+  })
+
+  it('the listed amounts sum to the Additions and Deductions totals (to the paisa)', () => {
+    const totals = { additions: 0.3, deductions: 333.33 }
+    const { lines } = buildSlipAdjustmentLines(
+      [
+        adjustmentApp({ type: 'ADDITION', reason: 'A', amount: 0.1 }),
+        adjustmentApp({ type: 'ADDITION', reason: 'B', amount: 0.2 }),
+        adjustmentApp({ type: 'DEDUCTION', reason: 'C', amount: 111.11 }),
+        adjustmentApp({ type: 'DEDUCTION', reason: 'D', amount: 222.22 }),
+      ],
+      totals,
+    )
+    const sum = (type: string) =>
+      Math.round(lines.filter((l) => l.type === type).reduce((s, l) => s + l.amount * 100, 0))
+    expect(sum('ADDITION')).toBe(Math.round(totals.additions * 100))
+    expect(sum('DEDUCTION')).toBe(Math.round(totals.deductions * 100))
+  })
+
+  it('leaves out a type whose lines do not add up to its stored total, and reports it', () => {
+    const { lines, mismatched } = buildSlipAdjustmentLines(
+      [
+        adjustmentApp({ type: 'ADDITION', reason: 'Bonus', amount: 500 }),
+        adjustmentApp({ type: 'DEDUCTION', reason: 'Uniform', amount: 250 }),
+      ],
+      { additions: 500, deductions: 300 },
+    )
+    expect(mismatched).toEqual(['DEDUCTION'])
+    expect(lines).toEqual([{ type: 'ADDITION', reason: 'Bonus', amount: 500 }])
+  })
+
+  it('returns no lines when there are no applications', () => {
+    expect(buildSlipAdjustmentLines([], { additions: 0, deductions: 0 })).toEqual({ lines: [], mismatched: [] })
+  })
+
+  it('accepts Decimal-like amounts and names a blank reason by its type', () => {
+    const { lines } = buildSlipAdjustmentLines(
+      [{ ...adjustmentApp({ type: 'ADDITION', reason: '  ', amount: 0 }), appliedAmount: { toNumber: () => 75 } } as never],
+      { additions: 75, deductions: 0 },
+    )
+    expect(lines).toEqual([{ type: 'ADDITION', reason: 'Addition', amount: 75 }])
+  })
+})
+
+describe('buildSlipData: adjustment lines', () => {
+  const base = {
+    runEmployee: makeRunEmployee({ additions: 500, deductions: 1250 }),
+    weekStart: WEEK_START,
+    weekEnd: WEEK_END,
+    payrollRunId: 'run-uuid-1',
+    payrollRevisionId: 'rev-uuid-1',
+    attendanceRecords: [],
+    generatedAt: new Date('2025-03-14T10:00:00.000Z'),
+  }
+
+  it('carries the itemised lines when they match the totals', () => {
+    const slip = buildSlipData({
+      ...base,
+      adjustmentApplications: [
+        adjustmentApp({ type: 'ADDITION', reason: 'Festival bonus', amount: 500 }),
+        adjustmentApp({ type: 'DEDUCTION', reason: 'Advance recovery', amount: 1000 }),
+        adjustmentApp({ type: 'DEDUCTION', reason: 'Uniform', amount: 250, createdAt: '2025-03-05T00:00:00Z' }),
+      ],
+    })
+    expect(slip.adjustmentLines).toHaveLength(3)
+  })
+
+  it('has no adjustmentLines key when the employee had no adjustments', () => {
+    const slip = buildSlipData({ ...base, runEmployee: makeRunEmployee({ additions: 0, deductions: 0 }) })
+    expect(slip).not.toHaveProperty('adjustmentLines')
+  })
+
+  it('warns and keeps only the totals when the breakdown disagrees', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const slip = buildSlipData({
+      ...base,
+      adjustmentApplications: [adjustmentApp({ type: 'DEDUCTION', reason: 'Uniform', amount: 250 })],
+    })
+    expect(slip).not.toHaveProperty('adjustmentLines')
+    expect(warn).toHaveBeenCalledTimes(1)
+    warn.mockRestore()
+  })
+})
+
+describe('generatePayrollSlipPdf: itemised adjustments', () => {
+  it('lists each adjustment indented under its total, deductions in brackets', async () => {
+    const rows = await earningsRows(
+      makeSlipData({
+        additions: 500,
+        deductions: 1250,
+        adjustmentLines: [
+          { type: 'ADDITION', reason: 'Festival bonus', amount: 500 },
+          { type: 'DEDUCTION', reason: 'Advance recovery (week 3 of 5)', amount: 1000 },
+          { type: 'DEDUCTION', reason: 'Uniform', amount: 250 },
+        ],
+      }),
+    )
+    const labels = rows.map((r) => r.label)
+    const additionsAt = labels.indexOf('Additions')
+    const deductionsAt = labels.indexOf('Deductions')
+
+    expect(rows[additionsAt + 1]).toMatchObject({ label: 'Festival bonus', amount: '₹500.00' })
+    expect(rows[deductionsAt + 1]).toMatchObject({ label: 'Advance recovery (week 3 of 5)', amount: '(₹1,000.00)' })
+    expect(rows[deductionsAt + 2]).toMatchObject({ label: 'Uniform', amount: '(₹250.00)' })
+    expect(labels[deductionsAt + 3]).toBe('NET PAYABLE')
+    for (const row of [rows[additionsAt + 1], rows[deductionsAt + 1], rows[deductionsAt + 2]]) {
+      expect(row.cells[1].font).toBe(AMOUNT_FONT)
+      expect(row.cells[1].alignment).toBe('right')
+    }
+  })
+
+  it('a slip without adjustment lines has the same table as before', async () => {
+    const before = await earningsRows(makeSlipData())
+    const withEmpty = await earningsRows(makeSlipData({ adjustmentLines: [] }))
+
+    expect(before.map((r) => r.label)).toEqual([
+      expect.stringContaining('Regular Pay'),
+      expect.stringContaining('OT Pay'),
+      'Gross Wage',
+      'Additions',
+      'Deductions',
+      'NET PAYABLE',
+    ])
+    expect(withEmpty.map((r) => [r.label, r.amount])).toEqual(before.map((r) => [r.label, r.amount]))
+  })
+
+  it('a long reason sits in the wrapping column and a ₹ in it uses the amount font', async () => {
+    const reason = `Advance against wages taken on 3 March for a family function, recovered in five weekly instalments of ₹1,000 each until fully repaid`
+    const slip = makeSlipData({
+      additions: 0,
+      deductions: 1000,
+      adjustmentLines: [{ type: 'DEDUCTION', reason, amount: 1000 }],
+    })
+    const docDef = await captureDocDef(() => generatePayrollSlipPdf(slip))
+    const node = (docDef as { content: Array<{ table?: PdfTable }> }).content.find(
+      (c) => c.table?.body?.[0]?.[0]?.text === 'Description',
+    )!
+    expect(node.table!.widths[0]).toBe('*')
+    expect(plainText(node.table!.body.find((row) => plainText(row[0].text) === reason)![0].text)).toBe(reason)
+
+    const cells = amountCells(docDef)
+    expect(cells.filter((c) => c.font !== AMOUNT_FONT)).toEqual([])
+    expect(cells.filter((c) => c.alignment !== 'right' && !c.inline)).toEqual([])
+  })
+})
+
+describe('generatePayrollSlipsZip: adjustment lines', () => {
+  beforeEach(() => {
+    vi.mocked(prisma.payrollRun.findUnique).mockResolvedValue(
+      makePayrollRun({ runEmployees: [makeRunEmployee({ additions: 500, deductions: 1250 })] }) as never,
+    )
+    vi.mocked(prisma.attendanceRecord.findMany).mockResolvedValue(makeAttendanceRecords('emp-uuid-1') as never)
+    vi.mocked(prisma.attendanceUpload.findFirst).mockResolvedValue({ id: 'upload-uuid-1', source: 'EXCEL' } as never)
+    vi.mocked(prisma.attendancePunch.findMany).mockResolvedValue([])
+    vi.mocked(prisma.$transaction).mockResolvedValue([{ count: 0 }, { count: 1 }])
+  })
+
+  it('loads only approved, non-reversed applications of the printed revision and week', async () => {
+    vi.mocked(prisma.payrollAdjustmentApplication.findMany).mockResolvedValue([])
+    await generatePayrollSlipsZip('run-uuid-1')
+
+    expect(prisma.payrollAdjustmentApplication.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          payrollRunId: 'run-uuid-1',
+          payrollRevisionId: 'rev-uuid-1',
+          payrollWeekStartDate: WEEK_START,
+          employeeId: { in: ['emp-uuid-1'] },
+          approvalStatus: 'APPROVED',
+          isReversed: false,
+        },
+      }),
+    )
+  })
+
+  it('saves each employee\'s lines in the slip snapshot', async () => {
+    vi.mocked(prisma.payrollAdjustmentApplication.findMany).mockResolvedValue([
+      adjustmentApp({ type: 'ADDITION', reason: 'Festival bonus', amount: 500 }),
+      adjustmentApp({ type: 'DEDUCTION', reason: 'Advance recovery', amount: 1000 }),
+      adjustmentApp({ type: 'DEDUCTION', reason: 'Uniform', amount: 250, createdAt: '2025-03-04T00:00:00Z' }),
+      adjustmentApp({ type: 'DEDUCTION', reason: 'Someone else', amount: 99, employeeId: 'emp-other' }),
+    ] as never)
+    await generatePayrollSlipsZip('run-uuid-1')
+
+    const call = vi.mocked(prisma.invoiceSnapshot.createMany).mock.calls[0][0] as unknown as {
+      data: Array<{ invoiceSnapshotJson: PayrollSlipData }>
+    }
+    expect(call.data[0].invoiceSnapshotJson.adjustmentLines).toEqual([
+      { type: 'ADDITION', reason: 'Festival bonus', amount: 500 },
+      { type: 'DEDUCTION', reason: 'Advance recovery', amount: 1000 },
+      { type: 'DEDUCTION', reason: 'Uniform', amount: 250 },
+    ])
   })
 })
