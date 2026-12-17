@@ -15,6 +15,7 @@ vi.mock('@/lib/prisma', () => ({
     employeeWageHistory: {
       findMany: vi.fn(),
       create: vi.fn(),
+      update: vi.fn(),
       updateMany: vi.fn(),
     },
     auditLog: {
@@ -36,6 +37,7 @@ import {
   updateEmployee,
   getDistinctDesignations,
   getDistinctSites,
+  getEmployeeGrid,
 } from '@/features/employee-management/services/employee.service'
 import { EmployeeServiceError, UpdateEmployeeSchema } from '@/features/employee-management/types/employee.types'
 
@@ -618,9 +620,28 @@ describe('updateEmployee', () => {
       })
     }
 
-    it('stores the date, closes the old row the day before and logs it', async () => {
+    it('snaps a mid-week date to its pay week, closes the old row the day before and logs it', async () => {
+      // Monday 30 Nov is in the pay week Thu 26 Nov to Wed 2 Dec.
       await updateEmployee('uuid-1', { salary: 14000, wageEffectiveFrom: at('2026-11-30') })
-      expectRows('2026-11-30', '2026-11-29')
+      expectRows('2026-11-26', '2026-11-25')
+    })
+
+    it('a second change in the same pay week replaces the amount on the row that starts that Thursday', async () => {
+      vi.mocked(prisma.employeeWageHistory.findMany).mockResolvedValue([makeWageHistory({ effectiveFrom: at('2026-11-26') })])
+      await updateEmployee('uuid-1', { salary: 14000, wageEffectiveFrom: at('2026-12-01') })
+      expect(prisma.employeeWageHistory.update).toHaveBeenCalledWith({
+        where: { id: 'wh-uuid-1' },
+        data: { weeklySalary: 14000, hourlyRate: 1750, changeSource: 'MANUAL' },
+      })
+      expect(prisma.employeeWageHistory.create).not.toHaveBeenCalled()
+      expect(prisma.employeeWageHistory.updateMany).not.toHaveBeenCalled()
+      expect(prisma.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          entityType: 'WAGE_HISTORY',
+          entityId: 'wh-uuid-1',
+          detailsJson: expect.objectContaining({ effectiveFrom: at('2026-11-26'), replacedCurrentRow: true, newSalary: 14000 }),
+        }),
+      })
     })
 
     it('a blank date is the Thursday after the latest approved or revised week', async () => {
@@ -1014,5 +1035,41 @@ describe('UpdateEmployeeSchema — nullable optional fields', () => {
 
   it.each(['employeeName', 'designation'])('rejects "" for %s', (field) => {
     expect(UpdateEmployeeSchema.safeParse({ [field]: '' }).success).toBe(false)
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Item 9: the Employees screen's list and tile views
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('getEmployeeGrid', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('returns every matching employee with status and the daily wage in effect', async () => {
+    const now = new Date('2026-12-17T10:00:00Z')
+    vi.mocked(prisma.employee.findMany).mockResolvedValue([
+      { ...makeEmployee({ id: 'a', isActive: true }), wageHistory: [{ weeklySalary: '950' }] },
+      { ...makeEmployee({ id: 'b', isActive: false, dateOfResignation: new Date('2026-11-01') }), wageHistory: [] },
+    ] as never)
+
+    const rows = await getEmployeeGrid({ status: 'ACTIVE', site: 'Whitefield' }, now)
+
+    expect(rows.map((r) => [r.id, r.status, r.dailyWage])).toEqual([
+      ['a', 'ACTIVE', 950],
+      ['b', 'RESIGNED', null],
+    ])
+    const args = vi.mocked(prisma.employee.findMany).mock.calls[0][0]!
+    expect(args).not.toHaveProperty('take')
+    expect(args.orderBy).toEqual({ employeeName: 'asc' })
+    expect(args.where).toMatchObject({ site: 'Whitefield' })
+    expect(args.select).toMatchObject({
+      employeeName: true,
+      bankAccount: true,
+      wageHistory: { where: { effectiveFrom: { lte: now } }, orderBy: { effectiveFrom: 'desc' }, take: 1 },
+    })
+    // ID numbers and documents stay on the profile page.
+    expect(args.select).not.toHaveProperty('aadhaarId')
+    expect(args.select).not.toHaveProperty('panNumber')
+    expect(args.select).not.toHaveProperty('homeAddress')
   })
 })

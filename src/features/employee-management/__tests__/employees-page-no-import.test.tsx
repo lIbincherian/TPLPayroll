@@ -17,6 +17,7 @@ vi.mock('@/features/employee-sheet-sync/actions/employee-sheet-sync.actions', ()
 }))
 vi.mock('@/features/employee-management/actions/employee.actions', () => ({
   getEmployeeListAction: vi.fn().mockResolvedValue({ ok: true, data: { employees: [], totalCount: 0 } }),
+  getEmployeeGridAction: vi.fn().mockResolvedValue({ ok: true, data: [] }),
   getDistinctDesignationsAction: vi.fn().mockResolvedValue({ ok: true, data: [] }),
   getDistinctSitesAction: vi.fn().mockResolvedValue({ ok: true, data: [] }),
 }))

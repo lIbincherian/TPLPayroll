@@ -44,8 +44,9 @@ test('onboarding with an earlier wage effective date includes the employee in th
   await expect(page.locator(`text=${NAME}`)).toBeVisible()
 })
 
-// #57: the edit form takes the date a changed wage applies from.
-test('editing the daily wage with a date closes the old wage the day before', async ({ page }) => {
+// #57: the edit form takes the date a changed wage applies from. Any day of a Thu–Wed pay week is stored as that
+// week's Thursday, because payroll pays one wage for the whole week.
+test('editing the daily wage with a date applies it from its pay week and closes the old wage the day before', async ({ page }) => {
   const employee = await prisma.employee.create({
     data: {
       employeeId: testEmployeeId('WEF', 2),
@@ -62,8 +63,14 @@ test('editing the daily wage with a date closes the old wage the day before', as
     },
   })
   // Seven days ahead is the latest date allowed, so it is after any approved week in the real data.
-  const date = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
-  const dayBefore = new Date(Date.now() + 6 * 86_400_000).toISOString().slice(0, 10)
+  const picked = new Date(`${new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)}T00:00:00Z`)
+  const date = picked.toISOString().slice(0, 10)
+  const thursday = new Date(picked.getTime() - ((picked.getUTCDay() - 4 + 7) % 7) * 86_400_000)
+  const appliesFrom = thursday.toISOString().slice(0, 10)
+  const dayBefore = new Date(thursday.getTime() - 86_400_000).toISOString().slice(0, 10)
+  const label = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' })
+    .format(thursday)
+    .replace(',', '')
 
   await page.goto(`/employees/${employee.id}/edit`)
   await expect(page.getByLabel('Wage effective from')).toHaveCount(0)
@@ -71,6 +78,7 @@ test('editing the daily wage with a date closes the old wage the day before', as
   const field = page.getByLabel('Wage effective from')
   await expect(field).toHaveValue(/^\d{4}-\d{2}-\d{2}$/)
   await field.fill(date)
+  await expect(page.getByText(`Applies from ${label}, the start of that pay week.`)).toBeVisible()
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page).toHaveURL(new RegExp(`/employees/${employee.id}$`), { timeout: 30000 })
 
@@ -80,6 +88,6 @@ test('editing the daily wage with a date closes the old wage the day before', as
   })
   expect(rows.map((r) => [Number(r.weeklySalary), r.effectiveFrom.toISOString().slice(0, 10), r.effectiveTo?.toISOString().slice(0, 10)])).toEqual([
     [800, '2026-04-02', dayBefore],
-    [1000, date, undefined],
+    [1000, appliesFrom, undefined],
   ])
 })

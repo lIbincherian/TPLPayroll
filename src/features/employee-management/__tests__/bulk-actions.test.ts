@@ -15,6 +15,7 @@ vi.mock('@/lib/prisma', () => ({
     employeeWageHistory: {
       findMany: vi.fn(),
       create: vi.fn(),
+      update: vi.fn(),
       updateMany: vi.fn(),
     },
     auditLog: {
@@ -449,10 +450,10 @@ describe('bulkUpdateHourlyRate', () => {
     })
   })
 
-  it('uses custom effective date', async () => {
+  it('uses a custom effective date, snapped to the Thursday that starts its pay week', async () => {
     const employee = makeEmployee({ id: 'uuid-1' })
     const wage = makeWageHistory({ employeeId: 'uuid-1', hourlyRate: 62.5 as unknown as EmployeeWageHistory['hourlyRate'] })
-    const customDate = new Date('2026-07-01')
+    const customDate = new Date('2026-07-01') // a Wednesday: its pay week starts Thu 25 Jun
 
     vi.mocked(prisma.employee.findUnique).mockResolvedValue(employee)
     vi.mocked(prisma.employeeWageHistory.findMany).mockResolvedValue([wage])
@@ -466,9 +467,37 @@ describe('bulkUpdateHourlyRate', () => {
     })
 
     expect(capturedWageCreates).toHaveLength(1)
-    expect(capturedWageCreates[0].data.effectiveFrom).toEqual(customDate)
+    expect(capturedWageCreates[0].data.effectiveFrom).toEqual(new Date('2026-06-25'))
     expect(capturedWageUpdates).toHaveLength(1)
-    expect(capturedWageUpdates[0].data.effectiveTo).toEqual(new Date('2026-06-30'))
+    expect(capturedWageUpdates[0].data.effectiveTo).toEqual(new Date('2026-06-24'))
+  })
+
+  it('replaces the amount when the current wage already starts in that pay week', async () => {
+    const employee = makeEmployee({ id: 'uuid-1' })
+    const wage = makeWageHistory({ id: 'wh-this-week', employeeId: 'uuid-1', effectiveFrom: new Date('2026-06-27') })
+
+    vi.mocked(prisma.employee.findUnique).mockResolvedValue(employee)
+    vi.mocked(prisma.employeeWageHistory.findMany).mockResolvedValue([wage])
+
+    const { capturedWageCreates, capturedWageUpdates, capturedAuditLogs } = setupTransactionMock()
+    const replaced: { where: { id: string }; data: Record<string, unknown> }[] = []
+    plainPromiseMock(prisma.employeeWageHistory.update).mockImplementation(async (args) => {
+      replaced.push(args as { where: { id: string }; data: Record<string, unknown> })
+      return wage
+    })
+
+    const result = await bulkUpdateHourlyRate({ ids: ['uuid-1'], newDailyWage: 1000, effectiveFrom: new Date('2026-07-01') })
+
+    expect(result.succeeded).toBe(1)
+    expect(capturedWageCreates).toHaveLength(0)
+    expect(capturedWageUpdates).toHaveLength(0)
+    expect(replaced).toEqual([
+      { where: { id: 'wh-this-week' }, data: { weeklySalary: 1000, hourlyRate: 125, changeSource: 'BULK' } },
+    ])
+    expect(capturedAuditLogs[0].data).toMatchObject({
+      entityId: 'wh-this-week',
+      detailsJson: { replacedCurrentRow: true, effectiveFrom: new Date('2026-06-27') },
+    })
   })
 
   it('rejects a zero daily wage', async () => {
