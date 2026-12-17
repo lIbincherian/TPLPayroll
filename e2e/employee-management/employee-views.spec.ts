@@ -64,7 +64,7 @@ test('list view: sheet columns, pinned name, column filter and column picker', a
   // Filter one column.
   await page.getByLabel('Filter Bank Name').fill('canara')
   await expect(page.getByText('Showing 1–2 of 2')).toBeVisible()
-  await expect(page.getByTestId('employee-row').locator('td').nth(3)).toHaveText(['Anand Viewlist', 'Chetan Viewlist'])
+  await expect(page.getByTestId('employee-row').locator('td:nth-child(4)')).toHaveText(['Anand Viewlist', 'Chetan Viewlist'])
 
   // Add a column; it stays after a reload in the same browser.
   await page.getByTestId('column-picker-button').click()
