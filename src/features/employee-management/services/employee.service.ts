@@ -19,6 +19,8 @@ import {
   type BulkHourlyRateUpdateInput,
   type BulkOperationResult,
   type EmployeeListOptions,
+  type EmployeeGridOptions,
+  type EmployeeGridRow,
   type PaginatedEmployeeList,
   type EmployeeListItem,
   type EmployeeRecord,
@@ -256,6 +258,72 @@ export async function getEmployeeList(options: EmployeeListOptions): Promise<Pag
   return { employees, totalCount, page, limit }
 }
 
+// ─── getEmployeeGrid ──────────────────────────────────────────────────────────
+
+/** List-view columns read from the Employee row. Kept off: ID numbers, documents, photos other than the face photo, address. */
+const GRID_SELECT = {
+  id: true,
+  serialNumber: true,
+  employeeId: true,
+  employeeName: true,
+  designation: true,
+  designationShort: true,
+  site: true,
+  isActive: true,
+  dateOfResignation: true,
+  dateOfJoining: true,
+  dateOfBirth: true,
+  phone: true,
+  whatsappNumber: true,
+  gPay: true,
+  gPayName: true,
+  gPayRelation: true,
+  bankAccount: true,
+  bankName: true,
+  bankHolderName: true,
+  bankHolderRelation: true,
+  ifscCode: true,
+  roomNumber: true,
+  emergencyContactName: true,
+  emergencyContactNumber: true,
+  emergencyContactRelation: true,
+  remarks: true,
+  bloodGroup: true,
+  height: true,
+  homeState: true,
+  language: true,
+  relativesOnSite: true,
+  otherSkills: true,
+  distinctiveFeatures: true,
+  photoUrl: true,
+} satisfies Prisma.EmployeeSelect
+
+/**
+ * Every employee that matches the search and the status, designation and site filters, with the daily wage in
+ * effect today. The Employees screen sorts, filters by column and pages these in the browser.
+ */
+export async function getEmployeeGrid(options: EmployeeGridOptions = {}, now: Date = new Date()): Promise<EmployeeGridRow[]> {
+  const rows = await prisma.employee.findMany({
+    where: buildWhereClause(options),
+    orderBy: { employeeName: 'asc' },
+    select: {
+      ...GRID_SELECT,
+      wageHistory: {
+        where: { effectiveFrom: { lte: now } },
+        orderBy: { effectiveFrom: 'desc' },
+        take: 1,
+        select: { weeklySalary: true },
+      },
+    },
+  })
+
+  return rows.map(({ wageHistory, ...row }) => ({
+    ...row,
+    status: computeStatus(row),
+    dailyWage: wageHistory[0] ? Number(wageHistory[0].weeklySalary) : null,
+  }))
+}
+
 // ─── getEmployeeById ──────────────────────────────────────────────────────────
 
 export async function getEmployeeById(id: string): Promise<EmployeeRecord> {
@@ -392,6 +460,7 @@ export async function updateEmployee(
   }
 
   let wageFrom = today
+  let replacesCurrentWage = false
   if (wageChanged) {
     const resolved = resolveWageChangeDate(parsed.data.wageEffectiveFrom, {
       currentFrom: currentWage.effectiveFrom,
@@ -399,6 +468,7 @@ export async function updateEmployee(
     })
     if (!resolved.ok) throw new EmployeeServiceError('VALIDATION_ERROR', resolved.error)
     wageFrom = resolved.date
+    replacesCurrentWage = resolved.replacesCurrent
   }
 
   // Pre-generate a UUID for the new wage history entry (used only if wageChanged)
@@ -423,7 +493,7 @@ export async function updateEmployee(
   }
   for (const field of skipSheetFields) delete (updateData as Record<string, unknown>)[field]
 
-  const promises: ReturnType<typeof prisma.employee.update | typeof prisma.auditLog.create | typeof prisma.employeeWageHistory.updateMany | typeof prisma.employeeWageHistory.create>[] = [
+  const promises: Prisma.PrismaPromise<unknown>[] = [
     // 1. Update the employee record
     prisma.employee.update({
       where: { id },
@@ -434,28 +504,38 @@ export async function updateEmployee(
   if (wageChanged) {
     const newHourlyRate = computeHourlyRate(newSalary)
 
-    // 2a. Close previous open wage history entry
-    promises.push(
-      prisma.employeeWageHistory.updateMany({
-        where: { employeeId: id, effectiveTo: null },
-        data: { effectiveTo: closeWageRowAt(wageFrom, currentWage.effectiveFrom) },
-      })
-    )
+    if (replacesCurrentWage) {
+      // 2a. The current row already starts in this pay week: the new amount replaces it.
+      promises.push(
+        prisma.employeeWageHistory.update({
+          where: { id: currentWage.id },
+          data: { weeklySalary: newSalary, hourlyRate: newHourlyRate, changeSource: 'MANUAL' },
+        })
+      )
+    } else {
+      // 2a. Close previous open wage history entry
+      promises.push(
+        prisma.employeeWageHistory.updateMany({
+          where: { employeeId: id, effectiveTo: null },
+          data: { effectiveTo: closeWageRowAt(wageFrom, currentWage.effectiveFrom) },
+        })
+      )
 
-    // 2b. Create new wage history entry
-    promises.push(
-      prisma.employeeWageHistory.create({
-        data: {
-          id: newWageHistoryId,
-          employeeId: id,
-          weeklySalary: newSalary,
-          hourlyRate: newHourlyRate,
-          effectiveFrom: wageFrom,
-          effectiveTo: null,
-          changeSource: 'MANUAL',
-        },
-      })
-    )
+      // 2b. Create new wage history entry, from the Thursday that starts its pay week
+      promises.push(
+        prisma.employeeWageHistory.create({
+          data: {
+            id: newWageHistoryId,
+            employeeId: id,
+            weeklySalary: newSalary,
+            hourlyRate: newHourlyRate,
+            effectiveFrom: wageFrom,
+            effectiveTo: null,
+            changeSource: 'MANUAL',
+          },
+        })
+      )
+    }
 
     // 2c. Audit log for wage change
     promises.push(
@@ -463,14 +543,15 @@ export async function updateEmployee(
         data: {
           actionType: 'UPDATE',
           entityType: 'WAGE_HISTORY',
-          entityId: newWageHistoryId,
+          entityId: replacesCurrentWage ? currentWage.id : newWageHistoryId,
           detailsJson: {
             employeeId: id,
             oldSalary: Number(currentWage.weeklySalary),
             newSalary,
             oldHourlyRate: Number(currentWage.hourlyRate),
             newHourlyRate,
-            effectiveFrom: wageFrom,
+            effectiveFrom: replacesCurrentWage ? currentWage.effectiveFrom : wageFrom,
+            replacedCurrentRow: replacesCurrentWage,
             changeSource: 'MANUAL',
           },
         },
@@ -647,35 +728,48 @@ export async function bulkUpdateHourlyRate(input: BulkHourlyRateUpdateInput): Pr
       const resolved = resolveWageChangeDate(parsed.data.effectiveFrom, { currentFrom, latestApprovedWeekStart })
       if (!resolved.ok) throw new EmployeeServiceError('VALIDATION_ERROR', resolved.error)
       const effectiveDate = resolved.date
+      // The current row already starts in this pay week: the new amount replaces it.
+      const replaced = resolved.replacesCurrent && currentWage ? currentWage : null
 
       const newWageEntryId = randomUUID()
 
-      await prisma.$transaction([
-        // Close previous open wage history entry
-        prisma.employeeWageHistory.updateMany({
-          where: { employeeId: id, effectiveTo: null },
-          data: { effectiveTo: closeWageRowAt(effectiveDate, currentFrom) },
-        }),
+      const wageWrites: Prisma.PrismaPromise<unknown>[] = replaced
+        ? [
+            prisma.employeeWageHistory.update({
+              where: { id: replaced.id },
+              data: { weeklySalary: newDailyWage, hourlyRate: newHourlyRate, changeSource: 'BULK' },
+            }),
+          ]
+        : [
+            // Close previous open wage history entry
+            prisma.employeeWageHistory.updateMany({
+              where: { employeeId: id, effectiveTo: null },
+              data: { effectiveTo: closeWageRowAt(effectiveDate, currentFrom) },
+            }),
 
-        // Create new wage history entry
-        prisma.employeeWageHistory.create({
-          data: {
-            id: newWageEntryId,
-            employeeId: id,
-            weeklySalary: newDailyWage,
-            hourlyRate: newHourlyRate,
-            effectiveFrom: effectiveDate,
-            effectiveTo: null,
-            changeSource: 'BULK',
-          },
-        }),
+            // Create new wage history entry, from the Thursday that starts its pay week
+            prisma.employeeWageHistory.create({
+              data: {
+                id: newWageEntryId,
+                employeeId: id,
+                weeklySalary: newDailyWage,
+                hourlyRate: newHourlyRate,
+                effectiveFrom: effectiveDate,
+                effectiveTo: null,
+                changeSource: 'BULK',
+              },
+            }),
+          ]
+
+      await prisma.$transaction([
+        ...wageWrites,
 
         // Create audit log
         prisma.auditLog.create({
           data: {
             actionType: 'UPDATE',
             entityType: 'WAGE_HISTORY',
-            entityId: newWageEntryId,
+            entityId: replaced ? replaced.id : newWageEntryId,
             detailsJson: {
               bulkAction: 'CHANGE_HOURLY_RATE',
               employeeId: employee.employeeId,
@@ -684,7 +778,8 @@ export async function bulkUpdateHourlyRate(input: BulkHourlyRateUpdateInput): Pr
               newDailyWage,
               oldHourlyRate: currentWage ? Number(currentWage.hourlyRate) : null,
               newHourlyRate,
-              effectiveFrom: effectiveDate,
+              effectiveFrom: replaced ? replaced.effectiveFrom : effectiveDate,
+              replacedCurrentRow: Boolean(replaced),
               changeSource: 'BULK',
             },
           },

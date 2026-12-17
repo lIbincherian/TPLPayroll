@@ -7,6 +7,7 @@ import { bulkUpdateHourlyRateAction } from '@/features/employee-management/actio
 import { getDefaultWageChangeDateAction, getEmployeeWageHistoryAction } from '@/features/employee-management/actions/employee.actions'
 import type { EmployeeListItem } from '@/features/employee-management/types/employee.types'
 import { computeHourlyRate } from '@/features/employee-management/utils/wage'
+import { wageAppliesFromLabel } from '@/features/employee-management/lib/wage-effective-from'
 
 interface BulkRateDialogProps {
   employees: EmployeeListItem[]
@@ -228,7 +229,9 @@ export function BulkRateDialog({ employees, onClose, onComplete, sheetManaged = 
                 className="w-full px-3 py-2 text-sm rounded-xl bg-white border border-zinc-200/60 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-zinc-900 transition-colors duration-200"
                 id="bulk-rate-date"
               />
-              <p className="text-xs text-zinc-500 mt-1">Applies to the whole payroll week containing this date.</p>
+              <p className="text-xs text-zinc-500 mt-1" data-testid="bulk-rate-applies-from">
+                {wageAppliesFromLabel(dateValue) ?? 'Applies from the Thursday that starts the pay week of this date.'}
+              </p>
             </div>
             {error && (
               <p role="alert" className="col-span-2 max-h-24 overflow-y-auto text-rose-600 text-xs">{error}</p>
