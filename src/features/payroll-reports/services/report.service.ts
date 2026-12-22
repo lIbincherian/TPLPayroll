@@ -313,7 +313,10 @@ function summaryColumns(withPayments: boolean): SummaryColumn[] {
 
 /** pdfmake's lightHorizontalLines with half its cell padding, so 18 columns fit the page. */
 const COMPACT_LAYOUT: CustomTableLayout = {
-  hLineWidth: (i, node) => (i === 0 || i === node.table.body.length ? 0 : i === node.table.headerRows ? 2 : 1),
+  hLineWidth: (i, node) => {
+    if (i === 0 || i === node.table.body.length) return 0
+    return i === node.table.headerRows ? 2 : 1
+  },
   vLineWidth: () => 0,
   hLineColor: (i) => (i === 1 ? 'black' : '#aaa'),
   paddingLeft: (i) => (i === 0 ? 0 : 4),
