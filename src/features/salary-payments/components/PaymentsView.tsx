@@ -2,13 +2,14 @@
 
 import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { useRouter } from 'next/navigation'
 import { HandCoins, Plus } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.types'
 import { weekLabel } from '../lib/format'
 import { filterEmployees, type PaymentListFilter } from '../lib/payment-list'
-import type { PaymentsOverview } from '../types/salary-payments.types'
+import type { EntryLink, PaymentsOverview } from '../types/salary-payments.types'
 import { BatchEntry } from './BatchEntry'
 import { ChangeStartWeekDialog } from './ChangeStartWeekDialog'
 import { PRIMARY_BUTTON_CLASS } from './fields'
@@ -44,25 +45,34 @@ function EmptyList({ filter, search }: { filter: PaymentListFilter; search: stri
 interface PaymentsViewProps {
   overview: PaymentsOverview
   trackedFrom: ISODate
+  /** Set when the page was opened by a link to batch entry. */
+  entryLink?: EntryLink | null
 }
 
 /** /payments after set-up: totals, the employee list, and the batch entry that opens in its place. */
-export function PaymentsView({ overview, trackedFrom }: PaymentsViewProps) {
+export function PaymentsView({ overview, trackedFrom, entryLink = null }: PaymentsViewProps) {
+  const router = useRouter()
   const [filter, setFilter] = useState<PaymentListFilter>('OWING')
   const [search, setSearch] = useState('')
-  const [recording, setRecording] = useState(false)
+  const [entry, setEntry] = useState(entryLink)
   const [changingStart, setChangingStart] = useState(false)
 
   const recordButton = useRef<HTMLButtonElement>(null)
 
-  /** Back to the list, with the keyboard where the entry was opened from. */
+  /**
+   * Back to the list, with the keyboard where the entry was opened from. The list is always loaded again: after a
+   * lost connection the entry may have been saved.
+   */
   function closeEntry() {
-    flushSync(() => setRecording(false))
+    flushSync(() => setEntry(null))
     recordButton.current?.focus()
+    // Leaving a link's address loads the list too, and a refresh on top of it would bring the old address back.
+    if (entryLink) router.replace('/payments', { scroll: false })
+    else router.refresh()
   }
 
-  if (recording) {
-    return <BatchEntry overview={overview} trackedFrom={trackedFrom} onClose={closeEntry} />
+  if (entry) {
+    return <BatchEntry overview={overview} trackedFrom={trackedFrom} link={entry} onClose={closeEntry} />
   }
 
   const shown = filterEmployees(overview.employees, filter, search)
@@ -83,7 +93,7 @@ export function PaymentsView({ overview, trackedFrom }: PaymentsViewProps) {
           </>
         }
         actions={
-          <Button ref={recordButton} className={PRIMARY_BUTTON_CLASS} onClick={() => setRecording(true)}>
+          <Button ref={recordButton} className={PRIMARY_BUTTON_CLASS} onClick={() => setEntry({ weekStart: null, weekUnusable: false })}>
             <Plus size={16} weight="bold" />
             Record payments
           </Button>
