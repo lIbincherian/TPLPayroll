@@ -1,6 +1,7 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { ArrowsClockwise, Plus, Prohibit } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -145,6 +146,13 @@ interface EmployeePaymentsViewProps {
 export function EmployeePaymentsView({ employeeId, data }: EmployeePaymentsViewProps) {
   const [recording, setRecording] = useState(false)
   const [voiding, setVoiding] = useState<PaymentRecord | null>(null)
+  const recordButton = useRef<HTMLButtonElement>(null)
+
+  /** Closes the form, with the keyboard where it was opened from. */
+  function closeForm() {
+    flushSync(() => setRecording(false))
+    recordButton.current?.focus()
+  }
 
   return (
     <div className="space-y-8" data-testid="employee-payments">
@@ -157,10 +165,10 @@ export function EmployeePaymentsView({ employeeId, data }: EmployeePaymentsViewP
           today={data.today}
           outstandingPaise={data.outstandingPaise}
           weeks={data.weeks}
-          onClose={() => setRecording(false)}
+          onClose={closeForm}
         />
       ) : (
-        <Button className={PRIMARY_BUTTON_CLASS} onClick={() => setRecording(true)}>
+        <Button ref={recordButton} className={PRIMARY_BUTTON_CLASS} onClick={() => setRecording(true)}>
           <Plus size={16} weight="bold" />
           Record a payment
         </Button>

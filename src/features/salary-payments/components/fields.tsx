@@ -11,6 +11,17 @@ export const AMOUNT_CLASS = 'text-right font-mono tabular-nums'
 
 export const PRIMARY_BUTTON_CLASS = 'h-10 rounded-xl bg-emerald-600 px-4 text-white hover:bg-emerald-700 sm:h-9'
 export const SECONDARY_BUTTON_CLASS = 'h-10 rounded-xl px-4 sm:h-9'
+/** For a save button with `focusableWhenDisabled`: it keeps the keyboard's place while saving, so it is only aria-disabled. */
+export const SAVE_BUTTON_CLASS = `${PRIMARY_BUTTON_CLASS} aria-disabled:pointer-events-none aria-disabled:opacity-50`
+export const DANGER_BUTTON_CLASS = 'h-10 rounded-xl bg-rose-600 px-4 text-white hover:bg-rose-700 sm:h-9'
+
+/** Keeps a focused field clear of the phone's sticky top bar. Put it on the element around the fields. */
+export const CLEAR_OF_TOP_BAR_CLASS = '[&_input]:scroll-mt-24 [&_select]:scroll-mt-24'
+
+/** Moves to a field that stopped a save; the browser scrolls it into view. */
+export function focusField(id: string): void {
+  document.getElementById(id)?.focus()
+}
 
 interface FieldProps {
   id: string

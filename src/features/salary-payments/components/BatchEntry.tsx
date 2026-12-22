@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, Info, MagnifyingGlass } from '@phosphor-icons/react'
+import { ArrowLeft, Info } from '@phosphor-icons/react'
 import {
   AlertDialog,
   AlertDialogContent,
@@ -22,12 +23,32 @@ import { formatPaise, weekLabel } from '../lib/format'
 import { parsePaymentAmount } from '../lib/money'
 import { matchesSearch } from '../lib/payment-list'
 import { SHORT_TEXT_MAX_LENGTH, type PaymentListEmployee, type PaymentsOverview } from '../types/salary-payments.types'
-import { AMOUNT_CLASS, CONTROL_CLASS, Field, FormError, PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './fields'
+import {
+  AMOUNT_CLASS,
+  CLEAR_OF_TOP_BAR_CLASS,
+  CONTROL_CLASS,
+  DANGER_BUTTON_CLASS,
+  Field,
+  focusField,
+  FormError,
+  SAVE_BUTTON_CLASS,
+  SECONDARY_BUTTON_CLASS,
+} from './fields'
 import { OverpaymentDialog } from './OverpaymentDialog'
-import { checkPaymentHead, NoteField, PaymentHeadFields, type PaymentHead, type PaymentHeadErrors } from './PaymentHeadFields'
+import {
+  checkPaymentHead,
+  firstInvalidHeadField,
+  NoteField,
+  PaymentHeadFields,
+  type PaymentHead,
+  type PaymentHeadErrors,
+} from './PaymentHeadFields'
+import { SearchBox } from './SearchBox'
 
 const ROW_GRID =
   'grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 xl:grid-cols-[1rem_minmax(0,1.5fr)_8rem_9rem_minmax(0,1fr)_minmax(0,1fr)] xl:gap-x-4'
+
+const amountId = (employeeId: string) => `pay-${employeeId}-amount`
 
 // ─── One person ───────────────────────────────────────────────────────────────
 
@@ -77,9 +98,9 @@ function BatchRow({ employee, balancePaise, entry, showErrors, disabled, onToggl
       </span>
       {entry && (
         <div className="col-span-3 mt-3 grid grid-cols-2 gap-3 pl-8 sm:grid-cols-3 xl:contents">
-          <Field id={`${id}-amount`} label="Amount (₹)" error={error} className="col-span-2 sm:col-span-1" labelClassName={labelClassName}>
+          <Field id={amountId(employee.id)} label="Amount (₹)" error={error} className="col-span-2 sm:col-span-1" labelClassName={labelClassName}>
             <input
-              id={`${id}-amount`}
+              id={amountId(employee.id)}
               type="text"
               inputMode="decimal"
               autoComplete="off"
@@ -88,7 +109,7 @@ function BatchRow({ employee, balancePaise, entry, showErrors, disabled, onToggl
               disabled={disabled}
               aria-label={`Amount for ${employee.name}`}
               aria-invalid={error ? true : undefined}
-              aria-describedby={error ? `${id}-amount-help` : undefined}
+              aria-describedby={error ? `${amountId(employee.id)}-help` : undefined}
               className={cn(CONTROL_CLASS, AMOUNT_CLASS)}
             />
           </Field>
@@ -152,6 +173,15 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
 
   useEffect(() => heading.current?.focus(), [])
 
+  // Reloading or closing the tab would lose the entry without a word.
+  const hasEntries = Object.keys(entries).length > 0
+  useEffect(() => {
+    if (!hasEntries) return
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [hasEntries])
+
   function close() {
     // Also after a lost connection: the entry may have been saved, so the list must be current.
     router.refresh()
@@ -171,9 +201,16 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
   const parsedDefault = parsePaymentAmount(defaultAmount)
   const defaultError = defaultAmount.trim() === '' || parsedDefault.ok ? null : parsedDefault.error
 
+  /** Any edit also clears the message of the last failed save. */
+  function changeEntries(next: GridEntries) {
+    setEntries(next)
+    setError(null)
+  }
+
   function changeHead(change: Partial<PaymentHead>) {
     setHead({ ...head, ...change })
     setHeadErrors({})
+    setError(null)
     if (change.weekStart === undefined) return
     const result = refill(entries, employees, defaultAmount, change.weekStart || null)
     setEntries(result.entries)
@@ -186,11 +223,11 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
 
   function changeDefault(value: string) {
     setDefaultAmount(value)
-    setEntries(refill(entries, employees, value, weekStart).entries)
+    changeEntries(refill(entries, employees, value, weekStart).entries)
   }
 
   function toggleAll() {
-    setEntries(
+    changeEntries(
       selectable.reduce<GridEntries>((next, { employee, balancePaise }) => {
         if (allTicked) return untick(next, employee.id)
         return next[employee.id] ? next : tick(next, employee.id, defaultAmount, balancePaise)
@@ -201,16 +238,24 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
   function submit(confirmOverpayment = false) {
     const errors = checkPaymentHead(head, trackedFrom, today)
     setHeadErrors(errors)
-    if (Object.keys(errors).length > 0 || !head.method) {
-      setError('Check the payment details at the top.')
+    const invalidField = firstInvalidHeadField(errors)
+    if (invalidField || !head.method) {
+      setError(Object.values(errors).join(' '))
+      if (invalidField) focusField(invalidField)
       return
     }
     const ticked = listed.filter(({ employee }) => entries[employee.id])
     const invalid = ticked.filter(({ employee }) => !parsePaymentAmount(entries[employee.id].amount).ok)
     if (invalid.length > 0) {
-      setShowErrors(true)
-      setSearch('')
-      setError(`Check the amount for ${invalid.map(({ employee }) => employee.name).join(', ')}.`)
+      const [{ employee: first }] = invalid
+      const others = invalid.length > 1 ? ` and ${plural(invalid.length - 1, 'other person', 'other people')}` : ''
+      // Rendered at once, because the search may be hiding the row to go to.
+      flushSync(() => {
+        setShowErrors(true)
+        setSearch('')
+        setError(`Check the amount for ${first.name}${others}.`)
+      })
+      focusField(amountId(first.id))
       return
     }
     const entry: PaymentEntry = {
@@ -232,7 +277,8 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
   }
 
   return (
-    <div className="space-y-6" data-testid="batch-entry">
+    // The bottom margin keeps a focused row clear of the sticky footer, its error message included.
+    <div className={cn('space-y-6 [&_input]:scroll-mb-44', CLEAR_OF_TOP_BAR_CLASS)} data-testid="batch-entry">
       <div>
         <button
           type="button"
@@ -248,7 +294,7 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
         </h1>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <PaymentHeadFields
           head={head}
           errors={headErrors}
@@ -277,7 +323,12 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
             className={cn(CONTROL_CLASS, AMOUNT_CLASS)}
           />
         </Field>
-        <NoteField value={head.note} disabled={pending} onChange={(note) => changeHead({ note })} />
+        <NoteField
+          value={head.note}
+          disabled={pending}
+          className="sm:col-span-2 xl:col-span-1"
+          onChange={(note) => changeHead({ note })}
+        />
       </div>
 
       <div role="status">
@@ -290,17 +341,12 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
       </div>
 
       <section aria-label="People to pay">
-        <div className="relative mb-3 sm:max-w-sm">
-          <MagnifyingGlass size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
-          <input
-            type="search"
-            aria-label="Search people by name or employee ID"
-            placeholder="Search name or ID"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className={`${CONTROL_CLASS} pl-9`}
-          />
-        </div>
+        <SearchBox
+          label="Search people by name or employee ID"
+          value={search}
+          onChange={setSearch}
+          className="mb-3 sm:max-w-sm"
+        />
 
         <div className={cn(ROW_GRID, 'items-center border-b border-zinc-200/60 py-2.5')}>
           <label className="col-span-2 flex cursor-pointer items-center gap-3 pl-1 text-sm font-medium text-zinc-700 xl:gap-4">
@@ -339,14 +385,14 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
                 showErrors={showErrors}
                 disabled={pending}
                 onToggle={() =>
-                  setEntries(
+                  changeEntries(
                     entries[employee.id]
                       ? untick(entries, employee.id)
                       : tick(entries, employee.id, defaultAmount, balancePaise),
                   )
                 }
                 onChange={(change) =>
-                  setEntries({ ...entries, [employee.id]: { ...entries[employee.id], ...change } })
+                  changeEntries({ ...entries, [employee.id]: { ...entries[employee.id], ...change } })
                 }
               />
             ))}
@@ -370,7 +416,12 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
             <Button variant="outline" className={SECONDARY_BUTTON_CLASS} disabled={pending} onClick={requestClose}>
               Cancel
             </Button>
-            <Button className={PRIMARY_BUTTON_CLASS} disabled={pending || count === 0} onClick={() => submit()}>
+            <Button
+              className={SAVE_BUTTON_CLASS}
+              disabled={pending || count === 0}
+              focusableWhenDisabled
+              onClick={() => submit()}
+            >
               {pending ? 'Saving…' : 'Save payments'}
             </Button>
           </div>
@@ -391,13 +442,13 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
         <AlertDialogContent>
           <AlertDialogTitle>Discard this entry?</AlertDialogTitle>
           <AlertDialogDescription>
-            The amounts for {plural(count, 'person', 'people')} haven&apos;t been saved.
+            {`The amounts for ${plural(count, 'person', 'people')} haven't been saved.`}
           </AlertDialogDescription>
           <AlertDialogFooter>
             <Button variant="outline" className={SECONDARY_BUTTON_CLASS} onClick={() => setDiscarding(false)}>
               Keep editing
             </Button>
-            <Button className="h-10 rounded-xl bg-rose-600 px-4 text-white hover:bg-rose-700 sm:h-9" onClick={close}>
+            <Button className={DANGER_BUTTON_CLASS} onClick={close}>
               Discard
             </Button>
           </AlertDialogFooter>

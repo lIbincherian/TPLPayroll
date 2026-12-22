@@ -10,9 +10,25 @@ import { balanceToPay } from '../lib/allocation'
 import { formatPaise } from '../lib/format'
 import { parsePaymentAmount } from '../lib/money'
 import { SHORT_TEXT_MAX_LENGTH } from '../types/salary-payments.types'
-import { AMOUNT_CLASS, CONTROL_CLASS, Field, FormError, PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './fields'
+import {
+  AMOUNT_CLASS,
+  CLEAR_OF_TOP_BAR_CLASS,
+  CONTROL_CLASS,
+  Field,
+  focusField,
+  FormError,
+  SAVE_BUTTON_CLASS,
+  SECONDARY_BUTTON_CLASS,
+} from './fields'
 import { OverpaymentDialog } from './OverpaymentDialog'
-import { checkPaymentHead, NoteField, PaymentHeadFields, type PaymentHead, type PaymentHeadErrors } from './PaymentHeadFields'
+import {
+  checkPaymentHead,
+  firstInvalidHeadField,
+  NoteField,
+  PaymentHeadFields,
+  type PaymentHead,
+  type PaymentHeadErrors,
+} from './PaymentHeadFields'
 
 interface RecordPaymentFormProps {
   employeeId: string
@@ -48,7 +64,9 @@ export function RecordPaymentForm({ employeeId, trackedFrom, today, outstandingP
     setHeadErrors(errors)
     setAmountError(parsed.ok ? null : parsed.error)
     setError(null)
-    if (Object.keys(errors).length > 0 || !parsed.ok || !head.method) return
+    const invalidField = parsed.ok ? firstInvalidHeadField(errors) : 'payment-amount'
+    if (invalidField) focusField(invalidField)
+    if (invalidField || !head.method) return
     void save(
       {
         paymentDate: head.paymentDate,
@@ -62,7 +80,10 @@ export function RecordPaymentForm({ employeeId, trackedFrom, today, outstandingP
   }
 
   return (
-    <section aria-labelledby="record-payment-title" className="rounded-2xl border border-zinc-200/60 bg-white p-4 sm:p-6">
+    <section
+      aria-labelledby="record-payment-title"
+      className={cn('rounded-2xl border border-zinc-200/60 bg-white p-4 sm:p-6', CLEAR_OF_TOP_BAR_CLASS)}
+    >
       <h2 id="record-payment-title" className="mb-4 text-base font-semibold text-zinc-900">
         Record a payment
       </h2>
@@ -134,7 +155,12 @@ export function RecordPaymentForm({ employeeId, trackedFrom, today, outstandingP
               className={CONTROL_CLASS}
             />
           </Field>
-          <NoteField value={head.note} disabled={pending} onChange={(note) => setHead({ ...head, note })} />
+          <NoteField
+            value={head.note}
+            disabled={pending}
+            className="sm:col-span-2 xl:col-span-4"
+            onChange={(note) => setHead({ ...head, note })}
+          />
         </div>
         <div className="mt-4">
           <FormError message={error} />
@@ -143,7 +169,7 @@ export function RecordPaymentForm({ employeeId, trackedFrom, today, outstandingP
           <Button type="button" variant="outline" className={SECONDARY_BUTTON_CLASS} disabled={pending} onClick={close}>
             Cancel
           </Button>
-          <Button type="submit" className={PRIMARY_BUTTON_CLASS} disabled={pending}>
+          <Button type="submit" className={SAVE_BUTTON_CLASS} disabled={pending} focusableWhenDisabled>
             {pending ? 'Saving…' : 'Save payment'}
           </Button>
         </div>

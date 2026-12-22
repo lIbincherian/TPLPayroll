@@ -14,6 +14,12 @@ export interface PaymentHead {
 
 export type PaymentHeadErrors = Partial<Record<'paymentDate' | 'method', string>>
 
+/** The control to go to first when the details are refused; null when they are fine. */
+export function firstInvalidHeadField(errors: PaymentHeadErrors): string | null {
+  if (errors.paymentDate) return 'payment-date'
+  return errors.method ? 'payment-method' : null
+}
+
 export function checkPaymentHead(head: PaymentHead, trackedFrom: ISODate, today: ISODate): PaymentHeadErrors {
   const errors: PaymentHeadErrors = {}
   if (!head.paymentDate) errors.paymentDate = 'Choose a payment date.'
@@ -95,9 +101,16 @@ export function PaymentHeadFields({ head, errors, trackedFrom, today, weeks, dis
   )
 }
 
-export function NoteField({ value, disabled, onChange }: { value: string; disabled: boolean; onChange: (note: string) => void }) {
+interface NoteFieldProps {
+  value: string
+  disabled: boolean
+  className: string
+  onChange: (note: string) => void
+}
+
+export function NoteField({ value, disabled, className, onChange }: NoteFieldProps) {
   return (
-    <Field id="payment-note" label="Note (optional)" className="sm:col-span-2 xl:col-span-4">
+    <Field id="payment-note" label="Note (optional)" className={className}>
       <input
         id="payment-note"
         type="text"

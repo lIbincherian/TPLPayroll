@@ -148,10 +148,19 @@ describe('the batch grid', () => {
     fireEvent.click(screen.getByLabelText('Pay Chitra Devi'))
     saveBatch()
     expect(screen.getByLabelText('Method')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByLabelText('Method')).toHaveFocus()
+    expect(screen.getByTestId('payment-form-error')).toHaveTextContent('Choose how it was paid.')
     chooseMethod()
+    expect(screen.queryByTestId('payment-form-error')).toBeNull()
+
+    // The search hides the row with the bad amount: saving shows it again and goes there.
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'anita' } })
     saveBatch()
-    expect(screen.getByTestId('payment-form-error')).toHaveTextContent('Chitra Devi')
+    expect(screen.getByTestId('payment-form-error')).toHaveTextContent('Check the amount for Chitra Devi.')
     expect(amountOf('Chitra Devi')).toHaveAttribute('aria-invalid', 'true')
+    expect(amountOf('Chitra Devi')).toHaveFocus()
+    fireEvent.change(amountOf('Chitra Devi'), { target: { value: '5' } })
+    expect(screen.queryByTestId('payment-form-error')).toBeNull()
     expect(actions.recordPaymentsAction).not.toHaveBeenCalled()
   })
 
@@ -209,8 +218,23 @@ describe('the batch grid', () => {
     openBatch()
     fireEvent.click(screen.getByLabelText('Pay Anita Rao'))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent("The amounts for 1 person haven't been saved.")
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
     expect(amountOf('Anita Rao').value).toBe('5500')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Record payments' })).toHaveFocus())
+  })
+
+  it('makes the browser ask before a reload loses ticked people', () => {
+    const leave = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    openBatch()
+    expect(leave()).toBe(false)
+    fireEvent.click(screen.getByLabelText('Pay Anita Rao'))
+    expect(leave()).toBe(true)
+    fireEvent.click(screen.getByLabelText('Pay Anita Rao'))
+    expect(leave()).toBe(false)
   })
 })
 
@@ -307,6 +331,7 @@ describe('EmployeePaymentsView', () => {
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('3 people, ₹6,500')
     fireEvent.click(within(dialog).getByRole('radio', { name: /The whole batch/ }))
+    expect(dialog).toHaveTextContent('Void 3 payments, ₹6,500 in total?')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Void 3 payments' }))
     expect(dialog).toHaveTextContent('Give a reason for voiding.')
     expect(actions.voidBatchAction).not.toHaveBeenCalled()
@@ -321,7 +346,11 @@ describe('EmployeePaymentsView', () => {
   it('records a single payment as a batch of one and shows a refusal without clearing the form', async () => {
     render(<EmployeePaymentsView employeeId="anita" data={data({})} />)
     fireEvent.click(screen.getByRole('button', { name: 'Record a payment' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save payment' }))
+    expect(screen.getByLabelText('Amount (₹)')).toHaveFocus()
     fireEvent.change(screen.getByLabelText('Amount (₹)'), { target: { value: '1500.50' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save payment' }))
+    expect(screen.getByLabelText('Method')).toHaveFocus()
     fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'BANK_TRANSFER' } })
     fireEvent.change(screen.getByLabelText('Salary week'), { target: { value: W1 } })
 
@@ -333,6 +362,7 @@ describe('EmployeePaymentsView', () => {
     actions.recordPaymentsAction.mockResolvedValueOnce(saved)
     fireEvent.click(screen.getByRole('button', { name: 'Save payment' }))
     await waitFor(() => expect(screen.queryByTestId('record-payment-form')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Record a payment' })).toHaveFocus()
     expect(actions.recordPaymentsAction).toHaveBeenLastCalledWith(
       expect.objectContaining({
         weekStart: W1,

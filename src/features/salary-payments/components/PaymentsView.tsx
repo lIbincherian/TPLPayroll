@@ -1,7 +1,8 @@
 'use client'
 
-import { useState } from 'react'
-import { HandCoins, MagnifyingGlass, Plus } from '@phosphor-icons/react'
+import { useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { HandCoins, Plus } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.types'
@@ -10,10 +11,11 @@ import { filterEmployees, type PaymentListFilter } from '../lib/payment-list'
 import type { PaymentsOverview } from '../types/salary-payments.types'
 import { BatchEntry } from './BatchEntry'
 import { ChangeStartWeekDialog } from './ChangeStartWeekDialog'
-import { CONTROL_CLASS, PRIMARY_BUTTON_CLASS } from './fields'
+import { PRIMARY_BUTTON_CLASS } from './fields'
 import { PaymentsPageHeader } from './PaymentsPageHeader'
 import { PaymentsTable } from './PaymentsTable'
 import { PaymentsTotals } from './PaymentsTotals'
+import { SearchBox } from './SearchBox'
 
 const FILTERS: Array<{ value: PaymentListFilter; label: string }> = [
   { value: 'OWING', label: 'Owing' },
@@ -51,8 +53,16 @@ export function PaymentsView({ overview, trackedFrom }: PaymentsViewProps) {
   const [recording, setRecording] = useState(false)
   const [changingStart, setChangingStart] = useState(false)
 
+  const recordButton = useRef<HTMLButtonElement>(null)
+
+  /** Back to the list, with the keyboard where the entry was opened from. */
+  function closeEntry() {
+    flushSync(() => setRecording(false))
+    recordButton.current?.focus()
+  }
+
   if (recording) {
-    return <BatchEntry overview={overview} trackedFrom={trackedFrom} onClose={() => setRecording(false)} />
+    return <BatchEntry overview={overview} trackedFrom={trackedFrom} onClose={closeEntry} />
   }
 
   const shown = filterEmployees(overview.employees, filter, search)
@@ -73,7 +83,7 @@ export function PaymentsView({ overview, trackedFrom }: PaymentsViewProps) {
           </>
         }
         actions={
-          <Button className={PRIMARY_BUTTON_CLASS} onClick={() => setRecording(true)}>
+          <Button ref={recordButton} className={PRIMARY_BUTTON_CLASS} onClick={() => setRecording(true)}>
             <Plus size={16} weight="bold" />
             Record payments
           </Button>
@@ -83,20 +93,7 @@ export function PaymentsView({ overview, trackedFrom }: PaymentsViewProps) {
       <PaymentsTotals totals={overview.totals} />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="relative flex-1">
-          <MagnifyingGlass
-            size={16}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500"
-          />
-          <input
-            type="search"
-            aria-label="Search by name or employee ID"
-            placeholder="Search name or ID"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className={`${CONTROL_CLASS} pl-9`}
-          />
-        </div>
+        <SearchBox label="Search by name or employee ID" value={search} onChange={setSearch} className="flex-1" />
         <ToggleGroup<PaymentListFilter> value={filter} onValueChange={setFilter} aria-label="Show employees">
           {FILTERS.map(({ value, label }) => (
             <ToggleGroupItem key={value} value={value} className="py-2 sm:py-1.5">

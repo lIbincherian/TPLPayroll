@@ -16,7 +16,7 @@ import { formatDate, plural } from '@/features/attendance-sync/lib/format'
 import { voidBatchAction, voidPaymentAction } from '../actions/salary-payments.actions'
 import { formatPaise, METHOD_LABELS } from '../lib/format'
 import { NOTE_MAX_LENGTH, type PaymentRecord } from '../types/salary-payments.types'
-import { CONTROL_CLASS, Field, FormError, SECONDARY_BUTTON_CLASS } from './fields'
+import { CONTROL_CLASS, DANGER_BUTTON_CLASS, Field, FormError, SECONDARY_BUTTON_CLASS } from './fields'
 
 interface VoidPaymentDialogProps {
   payment: PaymentRecord
@@ -60,6 +60,9 @@ export function VoidPaymentDialog({ payment, onClose }: VoidPaymentDialogProps) 
   }
 
   const confirmLabel = wholeBatch ? `Void ${plural(count, 'payment')}` : 'Void payment'
+  const title = wholeBatch
+    ? `Void ${plural(count, 'payment')}, ${formatPaise(totalPaise)} in total?`
+    : `Void ${formatPaise(payment.amountPaise)}?`
   const choices = [
     { value: false, title: 'This payment only', detail: formatPaise(payment.amountPaise) },
     { value: true, title: 'The whole batch', detail: `${plural(count, 'person', 'people')}, ${formatPaise(totalPaise)}` },
@@ -69,10 +72,10 @@ export function VoidPaymentDialog({ payment, onClose }: VoidPaymentDialogProps) 
     <AlertDialog open onOpenChange={(open) => !open && !pending && onClose()}>
       <AlertDialogContent className="max-h-[90dvh] max-w-md overflow-y-auto" data-testid="void-dialog">
         <form onSubmit={submit} noValidate>
-          <AlertDialogTitle>Void {formatPaise(payment.amountPaise)}?</AlertDialogTitle>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
-            Paid on {formatDate(payment.paymentDate)} ({METHOD_LABELS[payment.method]}). A voided payment stays in the
-            list but stops counting. This can&apos;t be undone.
+            Paid on {formatDate(payment.paymentDate)} ({METHOD_LABELS[payment.method]}). Voided payments stay in the
+            list but stop counting. This can&apos;t be undone.
           </AlertDialogDescription>
 
           {count > 1 && (
@@ -128,7 +131,7 @@ export function VoidPaymentDialog({ payment, onClose }: VoidPaymentDialogProps) 
             <Button
               type="submit"
               disabled={pending}
-              className="h-10 rounded-xl bg-rose-600 px-4 text-white hover:bg-rose-700 sm:h-9"
+              className={DANGER_BUTTON_CLASS}
             >
               {pending ? 'Voiding…' : confirmLabel}
             </Button>
