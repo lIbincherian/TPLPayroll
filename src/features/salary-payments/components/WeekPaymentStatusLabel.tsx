@@ -1,3 +1,5 @@
+'use client'
+
 import { CheckCircle, Circle, CircleHalf, MinusCircle, type Icon } from '@phosphor-icons/react'
 import type { WeekPaymentStatus } from '../lib/allocation'
 
