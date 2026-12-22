@@ -7,6 +7,7 @@ export type AuditActionType =
   | 'APPROVE'
   | 'REOPEN'
   | 'DISCARD'
+  | 'VOID'
 
 export type AuditEntityType =
   | 'EMPLOYEE'
@@ -15,13 +16,14 @@ export type AuditEntityType =
   | 'ATTENDANCE_PUNCH'
   | 'ATTENDANCE_DECISION'
   | 'ATTENDANCE_CODE'
+  | 'SALARY_PAYMENT'
 
 export type AuditLogRecord = {
   id: string
   actionType: AuditActionType
   entityType: AuditEntityType
   entityId: string
-  // Attendance entries may include `summary: string` for the viewer.
+  // Attendance and salary payment entries include `summary: string` for the viewer.
   detailsJson: Record<string, unknown>
   createdAt: Date
 }

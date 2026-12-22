@@ -50,7 +50,7 @@ afterEach(() => {
 })
 
 describe('AuditLogViewer — filters', () => {
-  it('offers the four attendance entity types next to the existing ones', async () => {
+  it('offers the attendance and salary payment entity types next to the existing ones', async () => {
     respondWith([])
     render(<AuditLogViewer />)
 
@@ -65,18 +65,19 @@ describe('AuditLogViewer — filters', () => {
       ['Attendance punch', 'ATTENDANCE_PUNCH'],
       ['Attendance decision', 'ATTENDANCE_DECISION'],
       ['Attendance code', 'ATTENDANCE_CODE'],
+      ['Salary payment', 'SALARY_PAYMENT'],
     ])
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
   })
 
-  it('offers every F12 action type', async () => {
+  it('offers every action type', async () => {
     respondWith([])
     render(<AuditLogViewer />)
 
     const actionSelect = screen.getAllByRole('combobox')[1]
     const values = within(actionSelect).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)
 
-    expect(values).toEqual(['', 'CREATE', 'UPDATE', 'DELETE', 'SYNC', 'PULL', 'APPROVE', 'REOPEN', 'DISCARD'])
+    expect(values).toEqual(['', 'CREATE', 'UPDATE', 'DELETE', 'SYNC', 'PULL', 'APPROVE', 'REOPEN', 'DISCARD', 'VOID'])
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
   })
 
@@ -139,6 +140,7 @@ describe('AuditLogViewer — rows', () => {
     ['REOPEN', 'ATTENDANCE_WEEK', 'Attendance week'],
     ['DISCARD', 'ATTENDANCE_WEEK', 'Attendance week'],
     ['DELETE', 'ATTENDANCE_PUNCH', 'Attendance punch'],
+    ['VOID', 'SALARY_PAYMENT', 'Salary payment'],
   ])('shows a %s badge and the "%s" entity as "%s"', async (actionType, entityType, label) => {
     respondWith([log({ actionType, entityType, detailsJson: { summary: 'Something happened' } })])
     render(<AuditLogViewer />)
