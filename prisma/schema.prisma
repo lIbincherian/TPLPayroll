@@ -66,6 +66,7 @@ model Employee {
   attendancePunches      AttendancePunch[]
   attendanceDecisions    AttendanceEmployeeDecision[]
   codeExceptions         AttendanceCodeException[]
+  salaryPayments         SalaryPayment[]
 }
 
 model EmployeeImportBatch {
@@ -366,10 +367,45 @@ model InvoiceSnapshot {
   employee        Employee        @relation(fields: [employeeId], references: [id])
 }
 
+// F14: money handed over to employees. Balances are never stored: features/salary-payments works them out on every
+// read. Rows are never edited or deleted; a mistake is voided.
+//
+// Three CHECK constraints exist only in the migration SQL, because Prisma cannot express them:
+//   "SalaryPayment_amount_positive"        amount > 0
+//   "SalaryPaymentBatch_method_known"      method is GPAY, BANK_TRANSFER or CASH
+//   "SalaryPayment_void_fields_together"   voidedAt and voidReason are both null or both set
+model SalaryPaymentBatch {
+  id                   String    @id // UUID made by the client, so a resubmit hits the same key
+  paymentDate          DateTime // UTC midnight
+  method               String // 'GPAY' | 'BANK_TRANSFER' | 'CASH'
+  payrollWeekStartDate DateTime? // null = overall; else UTC midnight Thursday
+  note                 String?
+  createdAt            DateTime  @default(now())
+
+  payments SalaryPayment[]
+}
+
+model SalaryPayment {
+  id                   String    @id @default(uuid())
+  batchId              String
+  employeeId           String
+  amount               Decimal   @db.Decimal(10, 2)
+  transactionReference String?
+  paidTo               String? // set when someone else received the money
+  voidedAt             DateTime?
+  voidReason           String?
+
+  batch    SalaryPaymentBatch @relation(fields: [batchId], references: [id])
+  employee Employee           @relation(fields: [employeeId], references: [id])
+
+  @@unique([batchId, employeeId])
+  @@index([employeeId])
+}
+
 model AuditLog {
   id          String   @id @default(uuid())
-  actionType  String // "CREATE", "UPDATE", "DELETE", "SYNC", "PULL", "APPROVE", "REOPEN", "DISCARD"
-  entityType  String // "EMPLOYEE", "WAGE_HISTORY", "ATTENDANCE_WEEK", "ATTENDANCE_PUNCH", "ATTENDANCE_DECISION", "ATTENDANCE_CODE"
+  actionType  String // "CREATE", "UPDATE", "DELETE", "SYNC", "PULL", "APPROVE", "REOPEN", "DISCARD", "VOID"
+  entityType  String // "EMPLOYEE", "WAGE_HISTORY", "ATTENDANCE_WEEK", "ATTENDANCE_PUNCH", "ATTENDANCE_DECISION", "ATTENDANCE_CODE", "SALARY_PAYMENT"
   entityId    String
   detailsJson Json
   createdAt   DateTime @default(now())
@@ -405,4 +441,7 @@ model Settings {
   // F13: temporary one-way sync from the Employee Master sheet
   employeeSheetSyncEnabled        Boolean   @default(false)
   employeeSheetSyncFirstAppliedAt DateTime? // set by the first successful MANUAL apply; unlocks the nightly sync
+  // F14: the first payroll week whose pay is tracked against payments (UTC midnight Thursday). null = not set up;
+  // earlier weeks count as fully paid.
+  paymentsTrackedFromWeekStart    DateTime?
 }
