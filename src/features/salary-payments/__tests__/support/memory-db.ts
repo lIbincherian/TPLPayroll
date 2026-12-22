@@ -106,6 +106,18 @@ export function createMemoryDb() {
         return first ? { payrollWeekStartDate: toUtcDate(first) } : null
       }),
     },
+    payrollRunEmployee: {
+      findMany: record(
+        'payrollRunEmployee.findMany',
+        ({ where }: { where: { employeeId: { in: string[] }; payrollRun: { approvedWeekStart: Date } } }) =>
+          tables.runs
+            .filter((run) => run.approved && toUtcDate(run.weekStart).getTime() === where.payrollRun.approvedWeekStart.getTime())
+            .flatMap((run) => run.revisions.filter((revision) => revision.isCurrent))
+            .flatMap((revision) => Object.entries(revision.pay))
+            .filter(([id]) => where.employeeId.in.includes(id))
+            .map(([employeeId, net]) => ({ employeeId, netPayable: new Prisma.Decimal(net) })),
+      ),
+    },
     salaryPaymentBatch: {
       findUnique: record('salaryPaymentBatch.findUnique', ({ where }: { where: { id: string } }) => {
         const batch = tables.batches.find((b) => b.id === where.id)

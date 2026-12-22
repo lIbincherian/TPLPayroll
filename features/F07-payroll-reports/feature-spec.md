@@ -32,8 +32,10 @@ GIVEN payroll for March 6-12 is approved with 15 employees
 WHEN the user clicks "Generate PDF Summary"
 THEN a PDF is generated containing:
   - Payroll week dates (6 Mar – 12 Mar 2025)
-  - Per-employee rows: ID, Name, Designation, Site, GPay, Bank Account, Reg Hrs, OT Hrs, Reg Pay, OT Pay, Additions, Deductions, Net Payable
-  - Footer totals
+  - Per-employee rows: Sl No., Emp ID, Emp Name, GPay No., WhatsApp No., Bank Acct., Paid Name (if diff.), Salary from, Salary to, Reg. Hrs Pay, Overtime Hrs Pay, Additions, Deductions, Net Pay, Paid, Balance, Payment Date, Payment Reference
+  - Footer totals for the amounts
+AND with salary payments turned off, Paid and Balance are left out, and Paid Name and Payment Date are blank
+AND the Excel summary has the same columns (what the payment columns hold: F14, "Summary Excel and PDF")
 AND the PDF is downloaded to the user's browser
 AND the temporary PDF file is deleted after download
 ```

@@ -47,7 +47,8 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : 1
 }
 
-function weekStatus(owed: number, paid: number): WeekPaymentStatus {
+/** The status of a week that owes `owed` and has `paid` settled against it. */
+export function weekStatus(owed: number, paid: number): WeekPaymentStatus {
   if (owed === 0) return 'NOTHING_DUE'
   if (paid === owed) return 'PAID'
   return paid > 0 ? 'PART_PAID' : 'UNPAID'

@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { useRouter } from 'next/navigation'
 import { ArrowLeft, Info } from '@phosphor-icons/react'
 import {
   AlertDialog,
@@ -22,7 +21,12 @@ import { gridTotals, refill, tick, untick, type GridEntries, type GridEntry } fr
 import { formatPaise, weekLabel } from '../lib/format'
 import { parsePaymentAmount } from '../lib/money'
 import { matchesSearch } from '../lib/payment-list'
-import { SHORT_TEXT_MAX_LENGTH, type PaymentListEmployee, type PaymentsOverview } from '../types/salary-payments.types'
+import {
+  SHORT_TEXT_MAX_LENGTH,
+  type EntryLink,
+  type PaymentListEmployee,
+  type PaymentsOverview,
+} from '../types/salary-payments.types'
 import {
   AMOUNT_CLASS,
   CLEAR_OF_TOP_BAR_CLASS,
@@ -40,6 +44,8 @@ import { SearchBox } from './SearchBox'
 
 const ROW_GRID =
   'grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 xl:grid-cols-[1rem_minmax(0,1.5fr)_8rem_9rem_minmax(0,1fr)_minmax(0,1fr)] xl:gap-x-4'
+
+const UNUSABLE_WEEK = "The week in the link can't be used. Choose a salary week, or leave it on Overall."
 
 const amountId = (employeeId: string) => `pay-${employeeId}-amount`
 
@@ -145,24 +151,30 @@ function BatchRow({ employee, balancePaise, entry, showErrors, disabled, onToggl
 interface BatchEntryProps {
   overview: PaymentsOverview
   trackedFrom: ISODate
+  /** The week to start on. */
+  link: EntryLink
   onClose: () => void
 }
 
 /** Records one payout to many people: shared details on top, then a tick and an amount per person. */
-export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) {
-  const router = useRouter()
+export function BatchEntry({ overview, trackedFrom, link, onClose }: BatchEntryProps) {
   const { employees, today, weeks } = overview
-  const [head, setHead] = useState<PaymentHead>({ paymentDate: today, method: '', weekStart: '', note: '' })
+  const [head, setHead] = useState<PaymentHead>({
+    paymentDate: today,
+    method: '',
+    weekStart: link.weekStart ?? '',
+    note: '',
+  })
   const [defaultAmount, setDefaultAmount] = useState('')
   const [entries, setEntries] = useState<GridEntries>({})
   const [search, setSearch] = useState('')
-  const [unticked, setUnticked] = useState<string | null>(null)
+  const [weekNotice, setWeekNotice] = useState(link.weekUnusable ? UNUSABLE_WEEK : null)
   const [dateError, setDateError] = useState<string | null>(null)
   const [showErrors, setShowErrors] = useState(false)
   const [discarding, setDiscarding] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
 
-  const { pending, error, setError, overpayments, clearOverpayments, save } = useRecordPayments(close)
+  const { pending, error, setError, overpayments, clearOverpayments, save } = useRecordPayments(onClose)
 
   useEffect(() => heading.current?.focus(), [])
 
@@ -174,12 +186,6 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [hasEntries])
-
-  function close() {
-    // Also after a lost connection: the entry may have been saved, so the list must be current.
-    router.refresh()
-    onClose()
-  }
 
   const weekStart = head.weekStart || null
   const listed = employees.flatMap((employee) => {
@@ -207,7 +213,7 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
     if (change.weekStart === undefined) return
     const result = refill(entries, employees, defaultAmount, change.weekStart || null)
     setEntries(result.entries)
-    setUnticked(
+    setWeekNotice(
       result.removed.length > 0 && change.weekStart
         ? `Unticked, not in the payroll for ${weekLabel(change.weekStart)}: ${result.removed.map((e) => e.name).join(', ')}.`
         : null,
@@ -265,7 +271,7 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
 
   function requestClose() {
     if (count > 0) setDiscarding(true)
-    else close()
+    else onClose()
   }
 
   return (
@@ -324,10 +330,10 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
       </div>
 
       <div role="status">
-        {unticked && (
+        {weekNotice && (
           <p className="flex items-start gap-2 rounded-xl border border-amber-200/60 bg-amber-50 px-3 py-2 text-sm text-amber-800">
             <Info size={16} className="mt-0.5 shrink-0" />
-            {unticked}
+            {weekNotice}
           </p>
         )}
       </div>
@@ -440,7 +446,7 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
             <Button variant="outline" className={SECONDARY_BUTTON_CLASS} onClick={() => setDiscarding(false)}>
               Keep editing
             </Button>
-            <Button className={DANGER_BUTTON_CLASS} onClick={close}>
+            <Button className={DANGER_BUTTON_CLASS} onClick={onClose}>
               Discard
             </Button>
           </AlertDialogFooter>

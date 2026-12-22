@@ -2,7 +2,7 @@ import path from 'path'
 import prisma from '@/lib/prisma'
 import * as XLSX from 'xlsx'
 
-import type { TDocumentDefinitions, Content } from 'pdfmake/interfaces'
+import type { TDocumentDefinitions, Content, CustomTableLayout } from 'pdfmake/interfaces'
 import JSZip from 'jszip'
 import {
   ReportServiceError,
@@ -11,9 +11,11 @@ import {
   type SlipAttendanceSource,
 } from '@/features/payroll-reports/types/report.types'
 import { formatPunchesCell, pairsFromStoredPunches } from '@/features/attendance-sync/lib/hours'
-import { isoWeekOf, paymentReference, toISODate } from '@/features/attendance-sync/lib/week'
+import { isoWeekOf, paymentReference, toISODate, toUtcDate } from '@/features/attendance-sync/lib/week'
 import { formatNetPay, isWholeRupees } from '@/features/payroll-generation/lib/format-net-pay'
 import { formatBankDetails, formatWhatsappDigits } from '@/features/payroll-generation/lib/summary-fields'
+import { getWeekSettlements } from '@/features/salary-payments/services/balance.service'
+import type { WeekSettlements } from '@/features/salary-payments/types/salary-payments.types'
 import { buildSlipAdjustmentLines, type SlipAdjustmentApplication } from './slip-adjustments'
 
 export { formatBankDetails }
@@ -263,6 +265,93 @@ export function buildSlipData(params: {
   }
 }
 
+// ── Summary columns, shared by the PDF and the Excel ─────────────────────────
+
+type SummaryColumnKey =
+  | 'slNo' | 'empId' | 'empName' | 'gPay' | 'whatsApp' | 'bank' | 'paidName' | 'salaryFrom' | 'salaryTo'
+  | 'regularPay' | 'overtimePay' | 'additions' | 'deductions' | 'netPay' | 'paid' | 'balance'
+  | 'paymentDate' | 'paymentReference'
+
+interface SummaryColumn {
+  key: SummaryColumnKey
+  header: string
+  pdfWidth: number | 'auto' | '*'
+  /** Smallest Excel width, in characters. */
+  minChars?: number
+  /** An amount with a total: always two decimals, or as Net Pay (none when the amount is whole). */
+  amount?: 'TWO_DECIMALS' | 'NET_PAY'
+}
+
+/** The columns in order; every position in both files comes from here. Paid and Balance are left out while payments are off. */
+function summaryColumns(withPayments: boolean): SummaryColumn[] {
+  return [
+    { key: 'slNo', header: 'Sl No.', pdfWidth: 'auto' },
+    { key: 'empId', header: 'Emp ID', pdfWidth: 'auto', minChars: 12 },
+    { key: 'empName', header: 'Emp Name', pdfWidth: '*', minChars: 22 },
+    { key: 'gPay', header: 'GPay No.', pdfWidth: 'auto', minChars: 12 },
+    { key: 'whatsApp', header: 'WhatsApp No.', pdfWidth: 'auto', minChars: 12 },
+    // A fixed width makes long text wrap instead of pushing the other columns off the page.
+    { key: 'bank', header: 'Bank Acct.', pdfWidth: withPayments ? 100 : 120, minChars: 16 },
+    { key: 'paidName', header: 'Paid Name (if diff.)', pdfWidth: withPayments ? 70 : 'auto', minChars: 20 },
+    { key: 'salaryFrom', header: 'Salary from', pdfWidth: 'auto' },
+    { key: 'salaryTo', header: 'Salary to', pdfWidth: 'auto' },
+    { key: 'regularPay', header: 'Reg. Hrs Pay', pdfWidth: 'auto', amount: 'TWO_DECIMALS' },
+    { key: 'overtimePay', header: 'Overtime Hrs Pay', pdfWidth: 'auto', amount: 'TWO_DECIMALS' },
+    { key: 'additions', header: 'Additions', pdfWidth: 'auto', amount: 'TWO_DECIMALS' },
+    { key: 'deductions', header: 'Deductions', pdfWidth: 'auto', amount: 'TWO_DECIMALS' },
+    { key: 'netPay', header: 'Net Pay', pdfWidth: 'auto', amount: 'NET_PAY' },
+    ...(withPayments
+      ? ([
+          { key: 'paid', header: 'Paid', pdfWidth: 'auto', amount: 'NET_PAY' },
+          { key: 'balance', header: 'Balance', pdfWidth: 'auto', amount: 'NET_PAY' },
+        ] satisfies SummaryColumn[])
+      : []),
+    { key: 'paymentDate', header: 'Payment Date', pdfWidth: withPayments ? 50 : 'auto', minChars: 14 },
+    { key: 'paymentReference', header: 'Payment Reference', pdfWidth: 'auto' },
+  ]
+}
+
+/** pdfmake's lightHorizontalLines with half its cell padding, so 18 columns fit the page. */
+const COMPACT_LAYOUT: CustomTableLayout = {
+  hLineWidth: (i, node) => {
+    if (i === 0 || i === node.table.body.length) return 0
+    return i === node.table.headerRows ? 2 : 1
+  },
+  vLineWidth: () => 0,
+  hLineColor: (i) => (i === 1 ? 'black' : '#aaa'),
+  paddingLeft: (i) => (i === 0 ? 0 : 4),
+  paddingRight: (i, node) => (i === node.table.widths!.length - 1 ? 0 : 4),
+}
+
+/** "06 Mar 2025" */
+function formatSummaryDate(date: Date): string {
+  return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
+}
+
+/** One employee's payment cells; null = a blank cell. Amounts are in rupees. */
+function summaryPaymentCells(settlements: WeekSettlements, employeeId: string) {
+  if (settlements.state === 'OFF' || settlements.state === 'NOT_SET_UP') {
+    return { paidName: null, paymentDate: null, paid: null, balance: null }
+  }
+  const settlement = settlements.employees[employeeId]
+  return {
+    paidName: settlement.paidToNames.join(', ') || null,
+    paymentDate: settlement.paymentDates.map((date) => formatSummaryDate(toUtcDate(date))).join(', ') || null,
+    paid: settlement.paidPaise / 100,
+    balance: settlement.balancePaise / 100,
+  }
+}
+
+/** Totals of Paid and Balance in rupees; null when those cells are blank. */
+function summaryPaymentTotals(settlements: WeekSettlements): { paid: number | null; balance: number | null } {
+  if (settlements.state === 'OFF' || settlements.state === 'NOT_SET_UP') return { paid: null, balance: null }
+  const all = Object.values(settlements.employees)
+  return {
+    paid: all.reduce((sum, { paidPaise }) => sum + paidPaise, 0) / 100,
+    balance: all.reduce((sum, { balancePaise }) => sum + balancePaise, 0) / 100,
+  }
+}
+
 export async function generatePayrollSummaryPdf(payrollRunId: string): Promise<{ buffer: Buffer; fileName: string }> {
   const run = await prisma.payrollRun.findUnique({
     where: { id: payrollRunId },
@@ -316,67 +405,64 @@ export async function generatePayrollSummaryPdf(payrollRunId: string): Promise<{
     year: 'numeric',
   })
 
-  const salaryDateFormat: Intl.DateTimeFormatOptions = {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }
-  const salaryFromStr = run.payrollWeekStartDate.toLocaleDateString('en-GB', salaryDateFormat)
-  const salaryToStr = run.payrollWeekEndDate.toLocaleDateString('en-GB', salaryDateFormat)
+  const salaryFromStr = formatSummaryDate(run.payrollWeekStartDate)
+  const salaryToStr = formatSummaryDate(run.payrollWeekEndDate)
   const weekStartISO = toISODate(run.payrollWeekStartDate)
+  const settlements = await getWeekSettlements(weekStartISO, run.runEmployees.map((re) => re.employeeId))
+  const columns = summaryColumns(settlements.state !== 'OFF')
+  const paymentTotals = summaryPaymentTotals(settlements)
 
-  // Same 16 columns as the summary Excel
-  const headerRow = [
-    { text: 'Sl No.', style: 'tableHeader', alignment: 'right' },
-    { text: 'Emp ID', style: 'tableHeader' },
-    { text: 'Emp Name', style: 'tableHeader' },
-    { text: 'GPay No.', style: 'tableHeader' },
-    { text: 'WhatsApp No.', style: 'tableHeader' },
-    { text: 'Bank Acct.', style: 'tableHeader' },
-    { text: 'Paid Name (if diff.)', style: 'tableHeader' },
-    { text: 'Salary from', style: 'tableHeader' },
-    { text: 'Salary to', style: 'tableHeader' },
-    { text: 'Reg. Hrs Pay', style: 'tableHeader', alignment: 'right' },
-    { text: 'Overtime Hrs Pay', style: 'tableHeader', alignment: 'right' },
-    { text: 'Additions', style: 'tableHeader', alignment: 'right' },
-    { text: 'Deductions', style: 'tableHeader', alignment: 'right' },
-    { text: 'Net Pay', style: 'tableHeader', alignment: 'right' },
-    { text: 'Payment Date', style: 'tableHeader' },
-    { text: 'Payment Reference', style: 'tableHeader' },
-  ]
+  const headerRow = columns.map(({ key, header, amount }) => ({
+    text: header,
+    style: 'tableHeader',
+    ...(amount || key === 'slNo' ? { alignment: 'right' } : {}),
+  }))
 
-  // Paid Name and Payment Date stay blank
-  const dataRows = run.runEmployees.map((re, i) => [
-    { text: String(i + 1), font: 'Courier', alignment: 'right' },
-    { text: re.employee.employeeId, font: 'Courier' },
-    { text: re.employee.employeeName, font: 'Helvetica' },
-    { text: re.employee.gPay ?? '-', font: 'Courier' },
-    { text: formatWhatsappDigits(re.employee.whatsappNumber), font: 'Courier' },
-    { text: formatBankDetails(re.employee), font: 'Courier' },
-    { text: '' },
-    { text: salaryFromStr, font: 'Helvetica' },
-    { text: salaryToStr, font: 'Helvetica' },
-    { text: formatCurrencyPdf(Number(re.regularPay)), font: AMOUNT_FONT, alignment: 'right' },
-    { text: formatCurrencyPdf(Number(re.overtimePay)), font: AMOUNT_FONT, alignment: 'right' },
-    { text: formatCurrencyPdf(Number(re.additions)), font: AMOUNT_FONT, alignment: 'right' },
-    { text: formatCurrencyPdf(Number(re.deductions)), font: AMOUNT_FONT, alignment: 'right' },
-    { text: formatNetPayPdf(Number(re.netPayable)), font: AMOUNT_FONT, alignment: 'right' },
-    { text: '' },
-    { text: paymentReference(weekStartISO, re.employee.employeeId), font: 'Courier' },
-  ])
+  const amountCell = (text: string) => ({ text, font: AMOUNT_FONT, alignment: 'right' })
+  const netPayCell = (amount: number | null) => (amount === null ? { text: '' } : amountCell(formatNetPayPdf(amount)))
 
-  const totalsRow = [
-    { text: 'TOTALS', colSpan: 9, style: 'totalsLabel', font: 'Helvetica' },
-    {}, {}, {}, {}, {}, {}, {}, {},
-    { text: formatCurrencyPdf(Number(run.totalRegularPay)), font: AMOUNT_FONT, alignment: 'right', bold: true },
-    { text: formatCurrencyPdf(Number(run.totalOvertimePay)), font: AMOUNT_FONT, alignment: 'right', bold: true },
-    { text: formatCurrencyPdf(Number(run.totalAdditions)), font: AMOUNT_FONT, alignment: 'right', bold: true },
-    { text: formatCurrencyPdf(Number(run.totalDeductions)), font: AMOUNT_FONT, alignment: 'right', bold: true },
-    { text: formatNetPayPdf(Number(run.totalNetPayable)), font: AMOUNT_FONT, alignment: 'right', bold: true },
-    { text: '', colSpan: 2 },
-    {},
-  ]
+  const dataRows = run.runEmployees.map((re, i) => {
+    const payment = summaryPaymentCells(settlements, re.employeeId)
+    const cells: Record<SummaryColumnKey, object> = {
+      slNo: { text: String(i + 1), font: 'Courier', alignment: 'right' },
+      empId: { text: re.employee.employeeId, font: 'Courier' },
+      empName: { text: re.employee.employeeName, font: 'Helvetica' },
+      gPay: { text: re.employee.gPay ?? '-', font: 'Courier' },
+      whatsApp: { text: formatWhatsappDigits(re.employee.whatsappNumber), font: 'Courier' },
+      bank: { text: formatBankDetails(re.employee), font: 'Courier' },
+      paidName: { text: withRupeeFont(payment.paidName ?? '') },
+      salaryFrom: { text: salaryFromStr, font: 'Helvetica' },
+      salaryTo: { text: salaryToStr, font: 'Helvetica' },
+      regularPay: amountCell(formatCurrencyPdf(Number(re.regularPay))),
+      overtimePay: amountCell(formatCurrencyPdf(Number(re.overtimePay))),
+      additions: amountCell(formatCurrencyPdf(Number(re.additions))),
+      deductions: amountCell(formatCurrencyPdf(Number(re.deductions))),
+      netPay: amountCell(formatNetPayPdf(Number(re.netPayable))),
+      paid: netPayCell(payment.paid),
+      balance: netPayCell(payment.balance),
+      paymentDate: { text: payment.paymentDate ?? '' },
+      paymentReference: { text: paymentReference(weekStartISO, re.employee.employeeId), font: 'Courier' },
+    }
+    return columns.map(({ key }) => cells[key])
+  })
+
+  const totals: Partial<Record<SummaryColumnKey, object>> = {
+    regularPay: amountCell(formatCurrencyPdf(Number(run.totalRegularPay))),
+    overtimePay: amountCell(formatCurrencyPdf(Number(run.totalOvertimePay))),
+    additions: amountCell(formatCurrencyPdf(Number(run.totalAdditions))),
+    deductions: amountCell(formatCurrencyPdf(Number(run.totalDeductions))),
+    netPay: amountCell(formatNetPayPdf(Number(run.totalNetPayable))),
+    paid: netPayCell(paymentTotals.paid),
+    balance: netPayCell(paymentTotals.balance),
+  }
+  // The label spans every column before the amounts, and a blank cell every column after them.
+  const firstAmount = columns.findIndex(({ amount }) => amount)
+  const afterAmounts = columns.findLastIndex(({ amount }) => amount) + 1
+  const totalsRow = columns.map(({ key }, i) => {
+    if (i === 0) return { text: 'TOTALS', colSpan: firstAmount, style: 'totalsLabel', font: 'Helvetica' }
+    if (i === afterAmounts) return { text: '', colSpan: columns.length - afterAmounts }
+    return totals[key] ? { ...totals[key], bold: true } : {}
+  })
 
   const docDef: TDocumentDefinitions = {
     pageOrientation: 'landscape',
@@ -395,11 +481,10 @@ export async function generatePayrollSummaryPdf(payrollRunId: string): Promise<{
       {
         table: {
           headerRows: 1,
-          // Bank Acct. has a fixed width: its long text wraps instead of pushing the other columns off the page.
-          widths: ['auto', 'auto', '*', 'auto', 'auto', 120, ...Array(10).fill('auto')],
+          widths: columns.map(({ pdfWidth }) => pdfWidth),
           body: [headerRow, ...dataRows, totalsRow],
         },
-        layout: 'lightHorizontalLines',
+        layout: settlements.state === 'OFF' ? 'lightHorizontalLines' : COMPACT_LAYOUT,
       } as Content,
     ],
   }
@@ -463,82 +548,46 @@ export async function generatePayrollSummaryXlsx(payrollRunId: string): Promise<
     year: 'numeric',
   })
 
-  const salaryDateFormat: Intl.DateTimeFormatOptions = {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }
-  const salaryFromStr = run.payrollWeekStartDate.toLocaleDateString('en-GB', salaryDateFormat)
-  const salaryToStr = run.payrollWeekEndDate.toLocaleDateString('en-GB', salaryDateFormat)
+  const salaryFromStr = formatSummaryDate(run.payrollWeekStartDate)
+  const salaryToStr = formatSummaryDate(run.payrollWeekEndDate)
   const weekStartISO = toISODate(run.payrollWeekStartDate)
-
-  const headers = [
-    'Sl No.',
-    'Emp ID',
-    'Emp Name',
-    'GPay No.',
-    'WhatsApp No.',
-    'Bank Acct.',
-    'Paid Name (if diff.)',
-    'Salary from',
-    'Salary to',
-    'Reg. Hrs Pay',
-    'Overtime Hrs Pay',
-    'Additions',
-    'Deductions',
-    'Net Pay',
-    'Payment Date',
-    'Payment Reference',
-  ]
+  const settlements = await getWeekSettlements(weekStartISO, run.runEmployees.map((re) => re.employeeId))
+  const columns = summaryColumns(settlements.state !== 'OFF')
+  const paymentTotals = summaryPaymentTotals(settlements)
 
   const aoa: (string | number | null)[][] = [
     ['PAYROLL SUMMARY'],
     [`Week: ${weekStartStr} – ${weekEndStr}`],
     [`Generated: ${generatedAtStr}`],
     [], // Blank row
-    headers,
+    columns.map(({ header }) => header),
   ]
 
-  // null leaves a missing WhatsApp No., Paid Name and Payment Date as empty cells (no value)
+  // null leaves an empty cell (no value)
   run.runEmployees.forEach((re, i) => {
-    aoa.push([
-      i + 1,
-      re.employee.employeeId,
-      re.employee.employeeName,
-      re.employee.gPay || '-',
-      formatWhatsappDigits(re.employee.whatsappNumber) || null,
-      formatBankDetails(re.employee),
-      null, // Paid Name (if diff.)
-      salaryFromStr,
-      salaryToStr,
-      Number(re.regularPay),
-      Number(re.overtimePay),
-      Number(re.additions),
-      Number(re.deductions),
-      Number(re.netPayable),
-      null, // Payment Date
-      paymentReference(weekStartISO, re.employee.employeeId),
-    ])
+    const cells: Record<SummaryColumnKey, string | number | null> = {
+      slNo: i + 1,
+      empId: re.employee.employeeId,
+      empName: re.employee.employeeName,
+      gPay: re.employee.gPay || '-',
+      whatsApp: formatWhatsappDigits(re.employee.whatsappNumber) || null,
+      bank: formatBankDetails(re.employee),
+      salaryFrom: salaryFromStr,
+      salaryTo: salaryToStr,
+      regularPay: Number(re.regularPay),
+      overtimePay: Number(re.overtimePay),
+      additions: Number(re.additions),
+      deductions: Number(re.deductions),
+      netPay: Number(re.netPayable),
+      ...summaryPaymentCells(settlements, re.employeeId),
+      paymentReference: paymentReference(weekStartISO, re.employee.employeeId),
+    }
+    aoa.push(columns.map(({ key }) => cells[key]))
   })
 
-  // Add totals row placeholder
-  aoa.push([
-    'TOTALS',
-    '',
-    '',
-    '',
-    '',
-    '',
-    '',
-    '',
-    '',
-    0, // Reg. Hrs Pay
-    0, // Overtime Hrs Pay
-    0, // Additions
-    0, // Deductions
-    0, // Net Pay
-  ])
+  // Totals row: the label and blanks up to the amounts, whose SUM cells are written below
+  const firstAmount = columns.findIndex(({ amount }) => amount)
+  aoa.push(['TOTALS', ...Array(firstAmount - 1).fill('')])
 
   const ws = XLSX.utils.aoa_to_sheet(aoa)
 
@@ -546,82 +595,49 @@ export async function generatePayrollSummaryXlsx(payrollRunId: string): Promise<
   const endRow = 5 + run.runEmployees.length // Last employee row (Excel row index)
   const totalRowIdx = 5 + run.runEmployees.length + 1 // Totals Excel row
 
-  // Format numeric column helper
-  const formatCol = (colLetter: string, isCurrency: boolean) => {
-    // Format data cells
+  // Net pay is whole rupees, so its cells drop the decimals unless an older stored amount has paise.
+  const netPayTotals: Partial<Record<SummaryColumnKey, number | null>> = {
+    netPay: run.runEmployees.reduce((sum, re) => sum + Number(re.netPayable), 0),
+    ...paymentTotals,
+  }
+  columns.forEach(({ key, amount }, c) => {
+    if (!amount) return
+    const col = XLSX.utils.encode_col(c)
+    const format = (value: number) => (amount === 'NET_PAY' ? netPayXlsxFormat(value) : '"₹"#,##0.00')
     for (let r = startRow; r <= endRow; r++) {
-      const cellRef = `${colLetter}${r}`
-      if (ws[cellRef]) {
-        ws[cellRef].t = 'n'
-        ws[cellRef].z = isCurrency ? '"₹"#,##0.00' : '0.00'
+      const cell = ws[`${col}${r}`]
+      if (cell) {
+        cell.t = 'n'
+        cell.z = format(Number(cell.v))
       }
     }
-    // Format totals cell
-    const totalCellRef = `${colLetter}${totalRowIdx}`
-    ws[totalCellRef] = {
-      t: 'n',
-      f: `SUM(${colLetter}${startRow}:${colLetter}${endRow})`,
-      z: isCurrency ? '"₹"#,##0.00' : '0.00',
-    }
-  }
-
-  // Format the columns:
-  formatCol('J', true) // Reg. Hrs Pay
-  formatCol('K', true) // Overtime Hrs Pay
-  formatCol('L', true) // Additions
-  formatCol('M', true) // Deductions
-  formatCol('N', true) // Net Pay
-  // Net pay is whole rupees, so its cells drop the decimals unless an older stored amount has paise.
-  for (let r = startRow; r <= endRow; r++) {
-    const cell = ws[`N${r}`]
-    if (cell) cell.z = netPayXlsxFormat(Number(cell.v))
-  }
-  ws[`N${totalRowIdx}`].z = netPayXlsxFormat(
-    run.runEmployees.reduce((sum, re) => sum + Number(re.netPayable), 0),
-  )
+    const total = amount === 'NET_PAY' ? netPayTotals[key] : 0
+    // Blank payment cells have no total either
+    if (total === null || total === undefined) return
+    ws[`${col}${totalRowIdx}`] = { t: 'n', f: `SUM(${col}${startRow}:${col}${endRow})`, z: format(total) }
+  })
 
   // Text format, so Excel never turns a phone or account number into a number when the cell is edited.
   for (let r = startRow; r <= endRow; r++) {
-    for (const col of ['E', 'F']) {
-      const cell = ws[`${col}${r}`]
-      if (cell) cell.z = '@'
-    }
+    columns.forEach(({ key }, c) => {
+      const cell = ws[XLSX.utils.encode_cell({ r: r - 1, c })]
+      if (cell && (key === 'whatsApp' || key === 'bank')) cell.z = '@'
+    })
   }
 
-  // Setup merges
-  ws['!merges'] = [
-    { s: { r: 0, c: 0 }, e: { r: 0, c: 15 } }, // Merge Title
-    { s: { r: 1, c: 0 }, e: { r: 1, c: 15 } }, // Merge Week range
-    { s: { r: 2, c: 0 }, e: { r: 2, c: 15 } }, // Merge Generated date
-  ]
+  // Merge the title, week range and generated date across every column
+  ws['!merges'] = [0, 1, 2].map((r) => ({ s: { r, c: 0 }, e: { r, c: columns.length - 1 } }))
 
-  // Auto-fit column widths
-  const maxCols = 16
-  const wcols = Array(maxCols).fill(0).map(() => ({ wch: 10 }))
-  // Start at the header row: the merged title, week and generated lines would widen column A.
-  for (let r = 4; r < aoa.length; r++) {
-    for (let c = 0; c < maxCols; c++) {
-      const val = aoa[r][c]
-      if (val !== undefined && val !== null) {
-        let strLen = String(val).length
-        if (typeof val === 'number') {
-          if (c >= 9 && c <= 13) {
-            strLen += 5 // for "₹" and decimals/commas formatting
-          }
-        }
-        if (strLen > wcols[c].wch) {
-          wcols[c].wch = strLen
-        }
-      }
-    }
-  }
-  wcols[1].wch = Math.max(wcols[1].wch, 12) // Emp ID
-  wcols[2].wch = Math.max(wcols[2].wch, 22) // Emp Name
-  wcols[3].wch = Math.max(wcols[3].wch, 12) // GPay No.
-  wcols[4].wch = Math.max(wcols[4].wch, 12) // WhatsApp No.
-  wcols[5].wch = Math.max(wcols[5].wch, 16) // Bank Acct.
-  wcols[6].wch = Math.max(wcols[6].wch, 20) // Paid Name (if diff.)
-  wcols[14].wch = Math.max(wcols[14].wch, 14) // Payment Date
+  // Auto-fit column widths, from the header row down: the merged title lines would widen column A.
+  const wcols = columns.map(({ amount, minChars = 10 }, c) => {
+    const lengths = aoa.slice(4).map((row) => {
+      const val = row[c]
+      if (val === undefined || val === null) return 0
+      // 5 more for "₹" and decimals/commas formatting
+      return String(val).length + (amount && typeof val === 'number' ? 5 : 0)
+    })
+    return { wch: Math.max(10, minChars, ...lengths) }
+  })
   ws['!cols'] = wcols
 
   const wb = XLSX.utils.book_new()

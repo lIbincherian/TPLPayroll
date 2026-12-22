@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.types'
 import { setTrackingStartAction } from '../actions/salary-payments.actions'
 import { weekLabel } from '../lib/format'
-import { CONTROL_CLASS, Field, FormError, PRIMARY_BUTTON_CLASS } from './fields'
+import { PRIMARY_BUTTON_CLASS } from './button-classes'
+import { CONTROL_CLASS, Field, FormError } from './fields'
 import { PaymentsPageHeader } from './PaymentsPageHeader'
 
 /** First use of /payments: nothing is owed or recorded until the owner picks the first week to track. */

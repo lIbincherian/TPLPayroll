@@ -11,7 +11,8 @@ import { Button } from '@/components/ui/button'
 import { plural } from '@/features/attendance-sync/lib/format'
 import { formatPaise } from '../lib/format'
 import type { Overpayment } from '../types/salary-payments.types'
-import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './fields'
+import { PRIMARY_BUTTON_CLASS } from './button-classes'
+import { SECONDARY_BUTTON_CLASS } from './fields'
 
 interface OverpaymentDialogProps {
   overpayments: Overpayment[]

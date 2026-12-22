@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { WarningCircle } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
+import { PRIMARY_BUTTON_CLASS } from './button-classes'
 
 // Form controls shared by the payment screens. 16px text on phones, so iOS doesn't zoom into a field.
 
@@ -9,7 +10,6 @@ export const CONTROL_CLASS =
 
 export const AMOUNT_CLASS = 'text-right font-mono tabular-nums'
 
-export const PRIMARY_BUTTON_CLASS = 'h-10 rounded-xl bg-emerald-600 px-4 text-white hover:bg-emerald-700 sm:h-9'
 export const SECONDARY_BUTTON_CLASS = 'h-10 rounded-xl px-4 sm:h-9'
 /** For a save button with `focusableWhenDisabled`: it keeps the keyboard's place while saving, so it is only aria-disabled. */
 export const SAVE_BUTTON_CLASS = `${PRIMARY_BUTTON_CLASS} aria-disabled:pointer-events-none aria-disabled:opacity-50`

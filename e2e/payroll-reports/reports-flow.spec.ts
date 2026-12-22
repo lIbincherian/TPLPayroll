@@ -289,6 +289,8 @@ test.describe('UI: Payroll run detail page', () => {
     await page.goto(`/payroll/run/${payrollRunId}`)
     await page.waitForSelector('text=Payroll Summary', { timeout: 8000 })
 
+    // The payment figures stream in; until they replace the placeholders the table is in the page twice.
+    await expect(page.getByTestId('run-summary')).toHaveCount(1)
     await expect(page.locator('text=Meera Krishnan')).toBeVisible()
     await expect(page.locator('text=Vijay Kumar')).toBeVisible()
     await expect(page.locator('text=E2E-RPT-9001')).toBeVisible()

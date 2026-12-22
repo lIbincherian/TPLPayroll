@@ -13,8 +13,8 @@
 ### Acceptance Criteria
 
 - AC1: Only available after payroll is approved.
-- AC2: PDF includes: payroll week dates, per-employee rows (ID, Name, Designation, Site, GPay, Bank Account, Reg Hrs, OT Hrs, Reg Pay, OT Pay, Additions, Deductions, Net Payable), footer totals.
-- AC3: All amounts in ₹ INR with 2 decimal places.
+- AC2: PDF includes: payroll week dates, per-employee rows (Sl No., Emp ID, Emp Name, GPay No., WhatsApp No., Bank Acct., Paid Name (if diff.), Salary from, Salary to, Reg. Hrs Pay, Overtime Hrs Pay, Additions, Deductions, Net Pay, Paid, Balance, Payment Date, Payment Reference), footer totals for the amounts. With salary payments turned off (F14), Paid and Balance are left out, and Paid Name and Payment Date are blank. The Excel summary has the same columns.
+- AC3: All amounts in ₹ INR with 2 decimal places, except Net Pay, Paid and Balance, which show no decimals when whole.
 - AC4: The PDF downloads automatically to the user's browser.
 - AC5: The temporary PDF file is deleted from the server after download.
 
@@ -30,7 +30,8 @@ TEST: generatePayrollSummaryPdf creates valid PDF buffer
 TEST: generatePayrollSummaryPdf includes correct columns
   GIVEN payroll data for 1 employee
   WHEN generatePayrollSummaryPdf() is called
-  THEN the PDF contains: Employee ID, Employee Name, Designation, Site, GPay, Bank Account, Regular Hours, Overtime Hours, Regular Pay, Overtime Pay, Additions, Deductions, Net Payable
+  THEN the PDF contains: Sl No., Emp ID, Emp Name, GPay No., WhatsApp No., Bank Acct., Paid Name (if diff.), Salary from, Salary to, Reg. Hrs Pay, Overtime Hrs Pay, Additions, Deductions, Net Pay, Paid, Balance, Payment Date, Payment Reference
+  AND without Paid and Balance when salary payments are turned off
 
 TEST: generatePayrollSummaryPdf formats amounts correctly
   GIVEN netPayable = 2950.50
