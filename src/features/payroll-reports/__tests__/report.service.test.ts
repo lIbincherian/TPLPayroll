@@ -67,6 +67,11 @@ vi.mock('@/lib/prisma', () => ({
   },
 }))
 
+// Payments off: the files keep their 16 columns. summary-payments.test.ts covers the other states.
+vi.mock('@/features/salary-payments/services/balance.service', () => ({
+  getWeekSettlements: vi.fn(async () => ({ state: 'OFF' })),
+}))
+
 import * as XLSX from 'xlsx'
 import prisma from '@/lib/prisma'
 import {
