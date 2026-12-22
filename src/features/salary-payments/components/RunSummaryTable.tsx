@@ -110,7 +110,7 @@ export function RunSummaryTable({ employees, totalNetPayable, settlements }: Run
                 className={cn('hover:bg-zinc-50/50', settlements && 'align-top xl:align-middle')}
                 data-testid={`run-row-${employee.employeeCode}`}
               >
-                <td className="py-2 pr-4 text-zinc-700">{employee.employeeCode}</td>
+                <td className={cn('py-2 pr-4 text-zinc-700', settlements && 'xl:whitespace-nowrap')}>{employee.employeeCode}</td>
                 <td className="py-2 pr-4 font-sans text-zinc-900">
                   {employee.name}
                   {settlements && (
