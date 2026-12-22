@@ -8,7 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.types'
 import { setTrackingStartAction } from '../actions/salary-payments.actions'
 import { weekLabel } from '../lib/format'
-import { CONTROL_CLASS, Field, FormError, PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './fields'
+import { PRIMARY_BUTTON_CLASS } from './button-classes'
+import { CONTROL_CLASS, Field, FormError, SECONDARY_BUTTON_CLASS } from './fields'
 
 interface ChangeStartWeekDialogProps {
   trackedFrom: ISODate

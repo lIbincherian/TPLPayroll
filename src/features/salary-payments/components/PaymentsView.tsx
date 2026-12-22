@@ -12,7 +12,7 @@ import { filterEmployees, type PaymentListFilter } from '../lib/payment-list'
 import type { EntryLink, PaymentsOverview } from '../types/salary-payments.types'
 import { BatchEntry } from './BatchEntry'
 import { ChangeStartWeekDialog } from './ChangeStartWeekDialog'
-import { PRIMARY_BUTTON_CLASS } from './fields'
+import { PRIMARY_BUTTON_CLASS } from './button-classes'
 import { PaymentsPageHeader } from './PaymentsPageHeader'
 import { PaymentsTable } from './PaymentsTable'
 import { PaymentsTotals } from './PaymentsTotals'
@@ -93,7 +93,11 @@ export function PaymentsView({ overview, trackedFrom, entryLink = null }: Paymen
           </>
         }
         actions={
-          <Button ref={recordButton} className={PRIMARY_BUTTON_CLASS} onClick={() => setEntry({ weekStart: null, weekUnusable: false })}>
+          <Button
+            ref={recordButton}
+            className={PRIMARY_BUTTON_CLASS}
+            onClick={() => setEntry({ weekStart: null, weekUnusable: false })}
+          >
             <Plus size={16} weight="bold" />
             Record payments
           </Button>

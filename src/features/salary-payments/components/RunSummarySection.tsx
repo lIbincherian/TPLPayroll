@@ -6,7 +6,7 @@ import { LoadErrorBanner } from '@/features/attendance-sync/components/LoadError
 import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.types'
 import { isSalaryPaymentsEnabled } from '@/features/settings/services/settings.service'
 import { getWeekSettlements } from '../services/balance.service'
-import { PRIMARY_BUTTON_CLASS } from './fields'
+import { PRIMARY_BUTTON_CLASS } from './button-classes'
 import { RunSummaryTable, type RunSummary } from './RunSummaryTable'
 
 interface RunSummarySectionProps extends RunSummary {
