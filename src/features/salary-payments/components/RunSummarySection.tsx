@@ -119,8 +119,10 @@ export async function RunSummarySection({ weekStart, ...summary }: RunSummarySec
     )
   }
 
+  // A new key per request, so Try again shows the loading state and then the result. Without it a refresh could
+  // leave the old error on screen although the figures had arrived.
   return (
-    <Suspense fallback={<PaymentsLoading {...summary} />}>
+    <Suspense key={crypto.randomUUID()} fallback={<PaymentsLoading {...summary} />}>
       <RunSummaryWithPayments weekStart={weekStart} {...summary} />
     </Suspense>
   )
