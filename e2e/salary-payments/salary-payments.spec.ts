@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import * as XLSX from 'xlsx'
 import prisma, { cleanupTestData, createEmployee, getAuditRows, seedApiWeek, utcDate } from '../utils/db'
 import { generateAndApprovePayroll } from '../utils/payroll-ui'
 
@@ -264,6 +265,125 @@ test('an entry open when payments are turned off is refused and keeps what was t
   await expect(page.getByText(/Payments are turned off, so nothing was saved/)).toBeVisible()
   await expect(page.getByLabel('Amount (₹)')).toHaveValue('1000')
   expect(await prisma.salaryPayment.count({ where: { employeeId: ids[BIJU] } })).toBe(0)
+})
+
+const runRow = (page: Page, code: string) => page.getByTestId(`run-row-${code}`)
+
+/** Opens the run page of week 1 and returns the run's id. */
+async function openRun(page: Page): Promise<string> {
+  const run = await prisma.payrollRun.findFirstOrThrow({ where: { approvedWeekStart: utcDate(WEEK_1) } })
+  await page.goto(`/payroll/run/${run.id}`)
+  // The payment figures stream in; until they replace the placeholders the summary is in the page twice.
+  await expect(page.getByTestId('run-summary')).toHaveCount(1)
+  await expect(page.getByText('Loading payments for this week')).toHaveCount(0)
+  return run.id
+}
+
+/** The summary Excel as header -> cell, for one employee's row and for the totals row. */
+async function downloadSummary(page: Page, runId: string) {
+  const response = await page.request.get(`/api/payroll/reports/${runId}/summary?format=xlsx`)
+  expect(response.status()).toBe(200)
+  const sheet = XLSX.read(await response.body(), { sheetStubs: true }).Sheets.Summary
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 })
+  const headers = rows[4] as string[]
+  const employee = rows.find((cells) => cells[1] === BIJU)!
+  return { headers, biju: Object.fromEntries(headers.map((header, i) => [header, employee[i]])), title: sheet['!merges']![0].e.c }
+}
+
+test('payments recorded from the run page show there, on the employee page and in the Excel', async ({ page }) => {
+  await openRun(page)
+  await expect(page.getByTestId('run-payments-note')).toContainText("Payment tracking isn't set up")
+  await expect(page.getByRole('link', { name: 'Record payments for this week' })).toHaveCount(0)
+
+  await setUp(page)
+  const runId = await openRun(page)
+  await expect(runRow(page, BIJU).getByTestId('run-status')).toHaveText('Unpaid')
+
+  await test.step('the button opens batch entry on this week', async () => {
+    await page.getByRole('link', { name: 'Record payments for this week' }).click()
+    await expect(page).toHaveURL(`/payments?record=1&week=${WEEK_1}`)
+    await expect(page.getByLabel('Salary week')).toHaveValue(WEEK_1)
+    await expect(batchRow(page, BIJU).getByTestId('batch-balance')).toContainText('₹3,000')
+    await batchRow(page, BIJU).getByRole('checkbox').check()
+    await page.getByLabel('Amount for Biju Thomas').fill('1000.50')
+    await page.getByLabel('Paid to, if not Biju Thomas').fill('Ravi Thomas')
+    await page.getByRole('button', { name: 'Save payments' }).click()
+  })
+
+  await test.step('saving returns to the list, and a reload stays there', async () => {
+    await expect(page.getByTestId('payments-view')).toBeVisible()
+    await expect(page).toHaveURL('/payments')
+    await expect(page.getByRole('button', { name: 'Record payments' })).toBeFocused()
+    await expect(row(page, BIJU).getByTestId('row-balance')).toHaveText('₹1,999.50')
+    await page.reload()
+    await expect(page.getByTestId('payments-view')).toBeVisible()
+  })
+
+  await test.step('the run page, employee page and Excel agree', async () => {
+    await openRun(page)
+    await expect(runRow(page, BIJU).getByTestId('run-paid')).toHaveText('₹1,000.50')
+    await expect(runRow(page, BIJU).getByTestId('run-balance')).toHaveText('₹1,999.50')
+    await expect(runRow(page, BIJU).getByTestId('run-status')).toHaveText('Part paid')
+    await expect(page.getByTestId('run-totals').getByTestId('run-paid')).toHaveText('₹1,000.50')
+    await expect(page.getByTestId('run-totals').getByTestId('run-balance')).toHaveText('₹8,499.50')
+
+    await page.goto(`/payments/${ids[BIJU]}`)
+    await expect(page.getByTestId(`week-${WEEK_1}`)).toContainText('₹1,000.50')
+    await expect(page.getByTestId(`week-${WEEK_1}`).getByTestId('week-balance')).toHaveText('₹1,999.50')
+
+    const { headers, biju, title } = await downloadSummary(page, runId)
+    expect(headers).toHaveLength(18)
+    expect(title).toBe(17)
+    expect(headers.slice(13)).toEqual(['Net Pay', 'Paid', 'Balance', 'Payment Date', 'Payment Reference'])
+    expect(biju).toMatchObject({ 'Net Pay': 3000, Paid: 1000.5, Balance: 1999.5, 'Paid Name (if diff.)': 'Ravi Thomas' })
+    expect(biju['Payment Date']).toMatch(/^\d{2} [A-Z][a-z]{2,3} \d{4}$/)
+  })
+})
+
+test('the run page and the Excel follow the payments switch', async ({ page }) => {
+  const setSwitch = (salaryPaymentsEnabled: boolean) =>
+    prisma.settings.update({ where: { id: 'singleton' }, data: { salaryPaymentsEnabled } })
+
+  await setUp(page)
+  await page.goto(`/payments/${ids[BIJU]}`)
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  await page.getByLabel('Amount (₹)').fill('1000')
+  await page.getByRole('button', { name: 'Save payment' }).click()
+  await expect(page.getByTestId('total-outstanding')).toHaveText('₹2,000')
+  const runId = await openRun(page)
+  const on = await downloadSummary(page, runId)
+  expect(on.biju).toMatchObject({ Paid: 1000, Balance: 2000 })
+
+  await setSwitch(false)
+  await openRun(page)
+  await expect(page.getByTestId('run-summary').getByRole('columnheader')).toHaveText(['ID', 'Employee', 'GPay', 'Bank', 'Net Pay'])
+  await expect(page.getByRole('link', { name: 'Record payments for this week' })).toHaveCount(0)
+  await expect(page.getByTestId('run-payments-note')).toHaveCount(0)
+  const off = await downloadSummary(page, runId)
+  expect(off.headers).toEqual(on.headers.filter((header) => header !== 'Paid' && header !== 'Balance'))
+  expect(off.title).toBe(15)
+  expect(off.biju['Payment Date']).toBeUndefined()
+  expect(off.biju['Paid Name (if diff.)']).toBeUndefined()
+
+  await setSwitch(true)
+  await openRun(page)
+  await expect(runRow(page, BIJU).getByTestId('run-paid')).toHaveText('₹1,000')
+  expect(await downloadSummary(page, runId)).toEqual(on)
+})
+
+test('the run page of a tracked week fits a phone, with paid, balance and status readable', async ({ page }) => {
+  await setUp(page)
+  await page.setViewportSize({ width: 375, height: 812 })
+  await openRun(page)
+  const figures = runRow(page, BIJU).getByTestId('run-payment-folded')
+  await expect(figures).toBeVisible()
+  await expect(figures).toContainText('Paid ₹0')
+  await expect(figures).toContainText('Balance ₹3,000')
+  await expect(figures).toContainText('Unpaid')
+  const box = (await figures.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(375)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
 })
 
 test('an unknown employee gives the not-found page', async ({ page }) => {
