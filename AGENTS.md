@@ -76,6 +76,13 @@ The schema is managed with Prisma Migrate. `prisma/migrations/` is the source of
   - The built-in fixture (`src/features/employee-sheet-sync/fixtures/`) is used only when `GOOGLE_SHEETS_CLIENT_EMAIL` is unset and `VERCEL` is unset (local dev and e2e), and only against a local `DATABASE_URL` (localhost): anything else fails with FIXTURE_NOT_LOCAL so sample employees never reach Staging or Production. On Vercel with no credentials, every sync fails with "Google Sheets access isn't configured."
   - The F13 migration (`20261124090000_f13_employee_sheet_sync`) also repairs duplicate open wage rows (keeps the MANUAL one, stops with `RAISE EXCEPTION` if a pair differs) and adds the partial unique index `EmployeeWageHistory_one_open_per_employee`. Never `db push` it.
 
+- **Salary Payments (F14)** (`src/features/salary-payments/`):
+  - Only payments are stored. Balances, week statuses and Paid ahead are worked out on every read by the pure `lib/allocation.ts`, in integer paise, from the current revision of approved or revised runs. Corrections need no repair step.
+  - `loadBalances` in `services/balance.service.ts` is the only source of balances. Every screen, report and check uses it; never work out a balance another way.
+  - Recording, voiding and start-week changes run in `withPaymentsLock` (`services/payment.service.ts`): one transaction that takes the shared advisory lock first and reads everything after it.
+  - Payments are never edited or deleted, only voided with a reason.
+  - Three CHECK constraints (amount above 0, a known method or none, `voidedAt` and `voidReason` set together) exist only in the F14 migration SQL, because Prisma can't express them. `src/__tests__/db/f14-payments.db.test.ts` covers them; it runs only with `F14_TEST_DB_URL` pointing at localhost.
+
 ## Software factory
 
 `/factory run` builds every open GitHub issue labeled `factory` through

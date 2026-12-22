@@ -52,6 +52,7 @@ const ENTITY_LABELS: Record<AuditEntityType, string> = {
   ATTENDANCE_PUNCH: 'Attendance punch',
   ATTENDANCE_DECISION: 'Attendance decision',
   ATTENDANCE_CODE: 'Attendance code',
+  SALARY_PAYMENT: 'Salary payment',
 }
 
 const ACTION_LABELS: Record<AuditActionType, string> = {
@@ -63,6 +64,7 @@ const ACTION_LABELS: Record<AuditActionType, string> = {
   APPROVE: 'Approve',
   REOPEN: 'Reopen',
   DISCARD: 'Discard',
+  VOID: 'Void',
 }
 
 const ACTION_BADGE_CLASSES: Record<AuditActionType, string> = {
@@ -74,6 +76,7 @@ const ACTION_BADGE_CLASSES: Record<AuditActionType, string> = {
   APPROVE: 'bg-emerald-600 text-white',
   REOPEN: 'bg-amber-50 text-amber-700',
   DISCARD: 'bg-rose-50 text-rose-700',
+  VOID: 'bg-rose-50 text-rose-700',
 }
 
 function entityLabel(entityType: AuditEntityType): string {
@@ -299,6 +302,7 @@ export function AuditLogViewer() {
             <option value="ATTENDANCE_PUNCH">Attendance punch</option>
             <option value="ATTENDANCE_DECISION">Attendance decision</option>
             <option value="ATTENDANCE_CODE">Attendance code</option>
+            <option value="SALARY_PAYMENT">Salary payment</option>
           </select>
           <div className="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
             <svg className="w-4 h-4 text-zinc-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -322,6 +326,7 @@ export function AuditLogViewer() {
             <option value="APPROVE">Approve</option>
             <option value="REOPEN">Reopen</option>
             <option value="DISCARD">Discard</option>
+            <option value="VOID">Void</option>
           </select>
           <div className="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
             <svg className="w-4 h-4 text-zinc-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
