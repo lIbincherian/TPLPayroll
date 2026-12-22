@@ -146,8 +146,8 @@ describe('setSalaryPaymentsEnabled', () => {
     await voidBatch({ batchId: NEW_BATCH, reason: 'Wrong' })
     const state = async () => ({
       settings: db().tables.settings,
-      batches: db().tables.batches,
-      payments: db().tables.payments,
+      batches: db().tables.batches.map((row) => ({ ...row })),
+      payments: db().tables.payments.map((row) => ({ ...row })),
       balances: await loadBalances(prisma, {}),
     })
     const before = await state()
