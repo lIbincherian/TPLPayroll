@@ -1,18 +1,22 @@
 import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
-import { getCurrentPayrollWeek, todayInIST, toISODate } from '@/features/attendance-sync/lib/week'
+import { getCurrentPayrollWeek, todayInIST, toISODate, toUtcDate } from '@/features/attendance-sync/lib/week'
 import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.types'
 import type { EmployeeStatus } from '@/features/employee-management/types/employee.types'
-import { allocatePayments, type PaymentInput, type PayWeekInput } from '../lib/allocation'
+import { isSalaryPaymentsEnabled } from '@/features/settings/services/settings.service'
+import { allocatePayments, weekStatus, type PaymentInput, type PayWeekInput } from '../lib/allocation'
 import { decimalToPaise } from '../lib/money'
 import { sumTotals } from '../lib/payment-list'
 import { startWeekOptions } from '../lib/start-week'
 import type {
   BalanceBook,
+  EmployeeBalance,
   EmployeePayments,
   PaymentEmployee,
   PaymentMethod,
   PaymentsOverview,
+  WeekSettlement,
+  WeekSettlements,
 } from '../types/salary-payments.types'
 
 type Db = Prisma.TransactionClient
@@ -150,6 +154,82 @@ export async function loadBalances(db: Db, options: { employeeIds?: string[] } =
       }
     }),
   }
+}
+
+/** Net pay of a week before tracking counts as paid in full, so there are no payments to name. */
+async function settledBeforeTracking(weekStart: ISODate, employeeIds: string[]): Promise<Map<string, WeekSettlement>> {
+  const rows = await prisma.payrollRunEmployee.findMany({
+    where: {
+      employeeId: { in: employeeIds },
+      payrollRevision: { isCurrent: true },
+      payrollRun: { ...APPROVED_RUN, approvedWeekStart: toUtcDate(weekStart) },
+    },
+    select: { employeeId: true, netPayable: true },
+  })
+  return new Map(
+    rows.map((row) => {
+      const paidPaise = Math.max(0, columnToPaise(row.netPayable))
+      const status = weekStatus(paidPaise, paidPaise)
+      return [row.employeeId, { paidPaise, balancePaise: 0, status, paymentDates: [], paidToNames: [] }]
+    }),
+  )
+}
+
+/** The week as `loadBalances` settled it, with the dates and names of the payments that did. */
+async function settledByPayments(weekStart: ISODate, employees: EmployeeBalance[]): Promise<Map<string, WeekSettlement>> {
+  const settled = employees.flatMap(({ id, weeks }) => {
+    const week = weeks.find((w) => w.weekStart === weekStart)
+    return week ? [{ id, week }] : []
+  })
+  const rows = await prisma.salaryPayment.findMany({
+    where: { id: { in: settled.flatMap(({ week }) => week.coverage.map((part) => part.paymentId)) } },
+    select: { id: true, paidTo: true, batch: { select: { paymentDate: true } } },
+  })
+  const payments = new Map(rows.map((row) => [row.id, { date: toISODate(row.batch.paymentDate), paidTo: row.paidTo }]))
+
+  return new Map(
+    settled.map(({ id, week }) => {
+      const used = week.coverage
+        .map(({ paymentId }) => {
+          const payment = payments.get(paymentId)
+          if (!payment) throw new Error(`Payment ${paymentId} not found`)
+          return payment
+        })
+        .sort((a, b) => a.date.localeCompare(b.date))
+      return [
+        id,
+        {
+          paidPaise: week.paidPaise,
+          balancePaise: week.balancePaise,
+          status: week.status,
+          paymentDates: [...new Set(used.map((payment) => payment.date))],
+          paidToNames: [...new Set(used.flatMap((payment) => payment.paidTo ?? []))],
+        },
+      ]
+    }),
+  )
+}
+
+/**
+ * What was paid for one week, per employee: the only source of payment figures for the payroll run page and the
+ * summary files. Throws when an employee has no figures for the week, so a gap never reads as ₹0.
+ */
+export async function getWeekSettlements(weekStart: ISODate, employeeIds: string[]): Promise<WeekSettlements> {
+  if (!(await isSalaryPaymentsEnabled())) return { state: 'OFF' }
+
+  const book = await loadBalances(prisma, { employeeIds })
+  if (book.trackedFrom === null) return { state: 'NOT_SET_UP' }
+
+  const tracked = weekStart >= book.trackedFrom
+  const settled = tracked
+    ? await settledByPayments(weekStart, book.employees)
+    : await settledBeforeTracking(weekStart, employeeIds)
+  const employees = employeeIds.map((id) => {
+    const settlement = settled.get(id)
+    if (!settlement) throw new Error(`No payment figures for employee ${id} in the week of ${weekStart}`)
+    return [id, settlement] as const
+  })
+  return { state: tracked ? 'TRACKED' : 'BEFORE_TRACKING', employees: Object.fromEntries(employees) }
 }
 
 /** The earliest week with an approved payroll; null when there is none. */

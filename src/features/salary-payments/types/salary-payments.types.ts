@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { isThursdayISO, toISODate, toUtcDate } from '@/features/attendance-sync/lib/week'
 import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.types'
 import type { EmployeeStatus } from '@/features/employee-management/types/employee.types'
-import type { WeekAllocation } from '../lib/allocation'
+import type { WeekAllocation, WeekPaymentStatus } from '../lib/allocation'
 import { parsePaymentAmount } from '../lib/money'
 
 // ─── Values ───────────────────────────────────────────────────────────────────
@@ -125,6 +125,32 @@ export interface EmployeeBalance extends PaymentEmployee, PaymentsTotals {
   weeks: WeekAllocation[]
   /** Date of the latest payment that isn't voided. */
   lastPaymentDate: ISODate | null
+}
+
+/** What was paid to one employee for one week. */
+export interface WeekSettlement {
+  /** Only what settled this week; money paid ahead isn't in it. */
+  paidPaise: number
+  balancePaise: number
+  status: WeekPaymentStatus
+  /** Distinct dates of the payments that settled the week, oldest first. */
+  paymentDates: ISODate[]
+  /** Distinct "Paid to" names of those payments. */
+  paidToNames: string[]
+}
+
+/** OFF = payments are turned off; NOT_SET_UP = no start week is chosen. The others are by employee id. */
+export type WeekSettlements =
+  | { state: 'OFF' }
+  | { state: 'NOT_SET_UP' }
+  | { state: 'BEFORE_TRACKING' | 'TRACKED'; employees: Record<string, WeekSettlement> }
+
+/** What a link to batch entry asked for. */
+export interface EntryLink {
+  /** The salary week to start on; null = overall. */
+  weekStart: ISODate | null
+  /** The link named a week that can't be paid here. */
+  weekUnusable: boolean
 }
 
 export interface TrackedWeek {
