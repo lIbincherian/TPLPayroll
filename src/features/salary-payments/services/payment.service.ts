@@ -4,6 +4,7 @@ import prisma from '@/lib/prisma'
 import { formatDate, plural } from '@/features/attendance-sync/lib/format'
 import { getCurrentPayrollWeek, todayInIST, toISODate, toUtcDate } from '@/features/attendance-sync/lib/week'
 import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.types'
+import { isSalaryPaymentsEnabled } from '@/features/settings/services/settings.service'
 import { balanceToPay } from '../lib/allocation'
 import { formatPaise, METHOD_LABELS, paymentDetails, weekLabel } from '../lib/format'
 import { paiseToDecimal } from '../lib/money'
@@ -11,6 +12,7 @@ import { oldestStartWeek } from '../lib/start-week'
 import {
   RecordPaymentsSchema,
   SalaryPaymentError,
+  SetSalaryPaymentsEnabledSchema,
   SetTrackingStartSchema,
   VoidBatchSchema,
   VoidPaymentSchema,
@@ -30,7 +32,7 @@ const PAYMENTS_MAX_WAIT_MS = 20_000
 type Tx = Prisma.TransactionClient
 
 /**
- * Recording, voiding and start-week changes run here: one transaction that first takes the shared payments lock,
+ * Recording, voiding, start-week changes and the on/off switch run here: one transaction that first takes the shared payments lock,
  * so everything the work reads is settled and two saves never overlap.
  */
 function withPaymentsLock<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
@@ -40,6 +42,15 @@ function withPaymentsLock<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
       return work(tx)
     },
     { timeout: PAYMENTS_TRANSACTION_TIMEOUT_MS, maxWait: PAYMENTS_MAX_WAIT_MS },
+  )
+}
+
+/** Reads the switch inside the lock, so an entry never saves after payments were turned off. A failed read saves nothing. */
+async function assertPaymentsOn(tx: Tx): Promise<void> {
+  if (await isSalaryPaymentsEnabled(tx)) return
+  throw new SalaryPaymentError(
+    'PAYMENTS_OFF',
+    'Payments are turned off, so nothing was saved. You can turn them on in Settings.',
   )
 }
 
@@ -64,6 +75,27 @@ function sumPaise(rows: Array<{ amountPaise: number }>): number {
   return rows.reduce((total, row) => total + row.amountPaise, 0)
 }
 
+// ─── On/off switch ────────────────────────────────────────────────────────────
+
+/** Turns salary payments on or off. Only the switch changes; payments, voids and the start week stay as they are. */
+export async function setSalaryPaymentsEnabled(input: boolean): Promise<{ enabled: boolean }> {
+  const enabled = parse(SetSalaryPaymentsEnabledSchema, input)
+
+  return withPaymentsLock(async (tx) => {
+    const previous = await isSalaryPaymentsEnabled(tx)
+    if (previous === enabled) return { enabled }
+
+    const data = { salaryPaymentsEnabled: enabled }
+    await tx.settings.upsert({ where: { id: 'singleton' }, update: data, create: { id: 'singleton', ...data } })
+    await writeAudit(tx, 'UPDATE', 'payments-switch', {
+      summary: `Salary payments turned ${enabled ? 'on' : 'off'}`,
+      oldEnabled: previous,
+      newEnabled: enabled,
+    })
+    return { enabled }
+  })
+}
+
 // ─── Start week ───────────────────────────────────────────────────────────────
 
 /** Sets the first tracked week. It can move earlier, back to the earliest approved week; later only while no payment is active. */
@@ -71,6 +103,7 @@ export async function setTrackingStart(input: { weekStart: ISODate }): Promise<{
   const { weekStart } = parse(SetTrackingStartSchema, input)
 
   return withPaymentsLock(async (tx) => {
+    await assertPaymentsOn(tx)
     const currentWeek = getCurrentPayrollWeek(todayInIST()).start
     if (weekStart > currentWeek) {
       throw new SalaryPaymentError('START_WEEK_IN_FUTURE', "Payments can't be tracked from a week that hasn't started.")
@@ -161,9 +194,11 @@ export async function recordPayments(input: RecordPaymentsInput): Promise<Record
   const batch = parse(RecordPaymentsSchema, input)
 
   return withPaymentsLock(async (tx) => {
-    // Before every other check: the first save changed the balances those checks use.
+    // Before every other check: the first save changed the balances those checks use, and a saved batch is still
+    // reported as saved after payments are turned off.
     const saved = await findSavedBatch(tx, batch)
     if (saved) return saved
+    await assertPaymentsOn(tx)
 
     const book = await loadBalances(tx, { employeeIds: batch.payments.map((payment) => payment.employeeId) })
     if (book.trackedFrom === null) {
@@ -308,6 +343,7 @@ export async function voidPayment(input: { paymentId: string; reason: string }):
   const { paymentId, reason } = parse(VoidPaymentSchema, input)
 
   return withPaymentsLock(async (tx) => {
+    await assertPaymentsOn(tx)
     const payment = await tx.salaryPayment.findUnique({ where: { id: paymentId }, select: VOID_FIELDS })
     if (!payment) throw new SalaryPaymentError('PAYMENT_NOT_FOUND', "This payment doesn't exist.")
     if (payment.voidedAt) throw new SalaryPaymentError('ALREADY_VOIDED', 'This payment is already voided.')
@@ -320,6 +356,7 @@ export async function voidBatch(input: { batchId: string; reason: string }): Pro
   const { batchId, reason } = parse(VoidBatchSchema, input)
 
   return withPaymentsLock(async (tx) => {
+    await assertPaymentsOn(tx)
     const payments = await tx.salaryPayment.findMany({ where: { batchId }, select: VOID_FIELDS })
     if (payments.length === 0) throw new SalaryPaymentError('PAYMENT_NOT_FOUND', "This batch doesn't exist.")
     const active = payments.filter((payment) => payment.voidedAt === null)

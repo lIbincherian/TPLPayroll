@@ -14,6 +14,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   docExpiryThresholdDays: 7,
   employeeSheetSyncEnabled: false,
   employeeSheetSyncFirstAppliedAt: null,
+  salaryPaymentsEnabled: true,
 }
 
 export default async function SettingsPage() {

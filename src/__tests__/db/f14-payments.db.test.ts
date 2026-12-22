@@ -32,7 +32,7 @@ describe.skipIf(!enabled)('F14 payments (real database)', { timeout: 120000 }, (
   let prisma: PrismaClient
   let payments: typeof import('@/features/salary-payments/services/payment.service')
   let balances: typeof import('@/features/salary-payments/services/balance.service')
-  let originalSettings: { paymentsTrackedFromWeekStart: Date | null } | null = null
+  let originalSettings: { paymentsTrackedFromWeekStart: Date | null; salaryPaymentsEnabled: boolean } | null = null
   let anita: string
   let bala: string
   let runId: string
@@ -106,7 +106,7 @@ describe.skipIf(!enabled)('F14 payments (real database)', { timeout: 120000 }, (
     balances = await import('@/features/salary-payments/services/balance.service')
     originalSettings = await prisma.settings.findUnique({
       where: { id: 'singleton' },
-      select: { paymentsTrackedFromWeekStart: true },
+      select: { paymentsTrackedFromWeekStart: true, salaryPaymentsEnabled: true },
     })
   }, 60000)
 
@@ -119,7 +119,7 @@ describe.skipIf(!enabled)('F14 payments (real database)', { timeout: 120000 }, (
 
   beforeEach(async () => {
     await cleanup()
-    const tracked = { paymentsTrackedFromWeekStart: new Date(`${WEEK}T00:00:00Z`) }
+    const tracked = { paymentsTrackedFromWeekStart: new Date(`${WEEK}T00:00:00Z`), salaryPaymentsEnabled: true }
     await prisma.settings.upsert({ where: { id: 'singleton' }, update: tracked, create: { id: 'singleton', ...tracked } })
     const create = (n: number, employeeName: string) =>
       prisma.employee.create({ data: { employeeId: `${PREFIX}${8000 + n}`, employeeName, designation: 'MASON' } })
@@ -196,6 +196,28 @@ describe.skipIf(!enabled)('F14 payments (real database)', { timeout: 120000 }, (
     const { employees } = await balances.loadBalances(prisma, { employeeIds: [anita, bala] })
     expect(employees.map((e) => [e.outstandingPaise, e.paidAheadPaise])).toEqual([[180000, 0], [0, 50000]])
     expect(await rows()).toEqual(before)
+  })
+
+  it('turned off refuses entries, and turned on again leaves payments and balances unchanged', async () => {
+    const input = entry('1000')
+    await payments.recordPayments(input)
+    const state = async () => ({
+      payments: await prisma.salaryPayment.findMany({ where: { batchId: input.batchId }, orderBy: { id: 'asc' } }),
+      balances: await balances.loadBalances(prisma, { employeeIds: [anita, bala] }),
+    })
+    const before = await state()
+
+    await payments.setSalaryPaymentsEnabled(false)
+    const refused = { code: 'PAYMENTS_OFF' }
+    await expect(payments.recordPayments(entry('500'))).rejects.toMatchObject(refused)
+    await expect(payments.voidBatch({ batchId: input.batchId, reason: 'Wrong' })).rejects.toMatchObject(refused)
+    await expect(payments.voidPayment({ paymentId: before.payments[0].id, reason: 'Wrong' })).rejects.toMatchObject(refused)
+    await expect(payments.setTrackingStart({ weekStart: WEEK })).rejects.toMatchObject(refused)
+    expect((await payments.recordPayments(input)).status).toBe('ALREADY_SAVED')
+
+    await payments.setSalaryPaymentsEnabled(true)
+    expect(await state()).toEqual(before)
+    expect(await auditCount('UPDATE')).toBe(2)
   })
 
   describe('CHECK constraints', () => {

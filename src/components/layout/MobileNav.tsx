@@ -29,7 +29,11 @@ const NAV_ITEMS = [
   { label: 'Audit Log', href: '/audit-log', icon: <ListChecks size={20} weight="regular" /> },
 ]
 
-export function MobileNav() {
+interface MobileNavProps {
+  showPayments: boolean
+}
+
+export function MobileNav({ showPayments }: MobileNavProps) {
   const [open, setOpen] = useState(false)
   const pathname = usePathname()
 
@@ -77,7 +81,7 @@ export function MobileNav() {
         </div>
 
         <nav className="flex flex-col gap-1">
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.filter((item) => showPayments || item.href !== '/payments').map((item) => {
             const isActive = pathname === item.href
             return (
               <Link

@@ -6,15 +6,18 @@ import { toUtcDate } from '@/features/attendance-sync/lib/week'
 // calls use and rolls a transaction back when it throws. The real queries run in
 // src/__tests__/db/f14-payments.db.test.ts.
 
+interface Settings { id: string; paymentsTrackedFromWeekStart: Date | null; salaryPaymentsEnabled: boolean }
 interface Employee { id: string; employeeId: string; employeeName: string; isActive: boolean; dateOfResignation: Date | null; bankAccount: string }
 interface Run { weekStart: string; approved: boolean; correcting: boolean; revisions: Array<{ isCurrent: boolean; pay: Record<string, string> }> }
 interface Batch { id: string; paymentDate: Date; method: string | null; payrollWeekStartDate: Date | null; note: string | null; createdAt: Date }
 interface Payment { id: string; batchId: string; employeeId: string; amount: Prisma.Decimal; transactionReference: string | null; paidTo: string | null; voidedAt: Date | null; voidReason: string | null }
 interface Audit { actionType: string; entityType: string; entityId: string; detailsJson: { summary: string } & Record<string, unknown> }
 
+const SETTINGS_DEFAULTS: Settings = { id: 'singleton', paymentsTrackedFromWeekStart: null, salaryPaymentsEnabled: true }
+
 export function createMemoryDb() {
   const tables = {
-    settings: null as { paymentsTrackedFromWeekStart: Date | null } | null,
+    settings: null as Settings | null,
     employees: [] as Employee[],
     runs: [] as Run[],
     batches: [] as Batch[],
@@ -53,8 +56,8 @@ export function createMemoryDb() {
     $executeRaw: record('lock', () => 1),
     settings: {
       findUnique: record('settings.findUnique', () => tables.settings && { ...tables.settings }),
-      upsert: record('settings.upsert', ({ update }: { update: { paymentsTrackedFromWeekStart: Date } }) => {
-        tables.settings = { ...tables.settings, ...update }
+      upsert: record('settings.upsert', ({ update, create }: { update: Partial<Settings>; create: Partial<Settings> }) => {
+        tables.settings = tables.settings ? { ...tables.settings, ...update } : { ...SETTINGS_DEFAULTS, ...create }
       }),
     },
     employee: {
@@ -197,7 +200,7 @@ export function createMemoryDb() {
   }
 
   function trackFrom(weekStart: string) {
-    tables.settings = { paymentsTrackedFromWeekStart: toUtcDate(weekStart) }
+    tables.settings = { ...SETTINGS_DEFAULTS, ...tables.settings, paymentsTrackedFromWeekStart: toUtcDate(weekStart) }
   }
 
   return { prisma, tables, calls, reset, addEmployee, addRun, trackFrom }

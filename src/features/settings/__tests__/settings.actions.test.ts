@@ -19,6 +19,7 @@ const makeAppSettings = (payrollWeekStartDay: AppSettings['payrollWeekStartDay']
   docExpiryThresholdDays: 7,
   employeeSheetSyncEnabled: false,
   employeeSheetSyncFirstAppliedAt: null,
+  salaryPaymentsEnabled: true,
 })
 
 // ─────────────────────────────────────────────────────────────────────────────

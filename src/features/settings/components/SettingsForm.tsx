@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { Lock, SpinnerGap } from '@phosphor-icons/react'
+import { setSalaryPaymentsEnabledAction } from '@/features/salary-payments/actions/salary-payments.actions'
 import { updateSettingsAction } from '@/features/settings/actions/settings.actions'
 import type { AppSettings, DayOfWeek } from '@/features/settings/types/settings.types'
 
@@ -23,9 +24,59 @@ interface SettingsFormProps {
   initialSettings: AppSettings
 }
 
+// ─── SettingSwitch ────────────────────────────────────────────────────────────
+
+interface SettingSwitchProps {
+  checked: boolean
+  saving: boolean
+  error: string | null
+  /** The id of the section heading, which names the switch. */
+  labelledBy: string
+  testId: string
+  errorTestId: string
+  onToggle: () => void
+}
+
+function SettingSwitch({ checked, saving, error, labelledBy, testId, errorTestId, onToggle }: SettingSwitchProps) {
+  return (
+    <>
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={checked}
+          aria-labelledby={labelledBy}
+          disabled={saving}
+          onClick={onToggle}
+          data-testid={testId}
+          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 disabled:cursor-wait disabled:opacity-70 ${
+            checked ? 'bg-emerald-600' : 'bg-zinc-200'
+          }`}
+        >
+          <span
+            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition-transform duration-200 ease-out motion-reduce:transition-none ${
+              checked ? 'translate-x-5' : 'translate-x-0'
+            }`}
+          />
+        </button>
+        <span className="text-sm text-zinc-700">
+          {checked ? 'On' : 'Off'}
+        </span>
+        {saving && <SpinnerGap size={14} className="animate-spin text-zinc-400 motion-reduce:animate-none" aria-hidden="true" />}
+      </div>
+
+      {error && (
+        <p role="alert" className="mt-3 text-sm text-rose-600" data-testid={errorTestId}>
+          {error}
+        </p>
+      )}
+    </>
+  )
+}
+
 // ─── SettingsForm ─────────────────────────────────────────────────────────────
-// The payroll week start is locked to Thursday (F12). The one switch on this page is the temporary
-// Employee Master sheet sync (F13), which saves as soon as it is toggled.
+// The payroll week start is locked to Thursday (F12). The two switches on this page, the temporary
+// Employee Master sheet sync (F13) and salary payments (F14), each save as soon as they are toggled.
 
 function formatApplied(iso: string): string {
   return new Date(iso).toLocaleString('en-IN', {
@@ -42,6 +93,9 @@ export function SettingsForm({ initialSettings }: SettingsFormProps) {
   const [syncEnabled, setSyncEnabled] = useState(initialSettings.employeeSheetSyncEnabled)
   const [saving, setSaving] = useState(false)
   const [syncError, setSyncError] = useState<string | null>(null)
+  const [paymentsEnabled, setPaymentsEnabled] = useState(initialSettings.salaryPaymentsEnabled)
+  const [paymentsSaving, setPaymentsSaving] = useState(false)
+  const [paymentsError, setPaymentsError] = useState<string | null>(null)
   const firstApplied = initialSettings.employeeSheetSyncFirstAppliedAt
 
   async function toggleSync() {
@@ -56,6 +110,20 @@ export function SettingsForm({ initialSettings }: SettingsFormProps) {
       setSyncError("Couldn't reach the server. The setting was not changed.")
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function togglePayments() {
+    setPaymentsSaving(true)
+    setPaymentsError(null)
+    try {
+      const result = await setSalaryPaymentsEnabledAction(!paymentsEnabled)
+      if (result.ok) setPaymentsEnabled(result.data.enabled)
+      else setPaymentsError(result.error)
+    } catch {
+      setPaymentsError("Couldn't reach the server. The setting was not changed.")
+    } finally {
+      setPaymentsSaving(false)
     }
   }
 
@@ -90,38 +158,17 @@ export function SettingsForm({ initialSettings }: SettingsFormProps) {
 
       {/* ── Section: Employee Master sheet sync (F13) ─────────────────────── */}
       <div className="border-t border-zinc-200/60 pt-8 pb-8" data-testid="sheet-sync-setting">
-        <h2 className="text-sm font-medium text-zinc-900 mb-6">Employee Master sheet sync</h2>
+        <h2 id="sheet-sync-heading" className="text-sm font-medium text-zinc-900 mb-6">Employee Master sheet sync</h2>
 
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={syncEnabled}
-            aria-labelledby="sheet-sync-switch-label"
-            disabled={saving}
-            onClick={() => void toggleSync()}
-            data-testid="sheet-sync-switch"
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 disabled:cursor-wait disabled:opacity-70 ${
-              syncEnabled ? 'bg-emerald-600' : 'bg-zinc-200'
-            }`}
-          >
-            <span
-              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition-transform duration-200 ease-out motion-reduce:transition-none ${
-                syncEnabled ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
-          <span id="sheet-sync-switch-label" className="text-sm text-zinc-700">
-            {syncEnabled ? 'On' : 'Off'}
-          </span>
-          {saving && <SpinnerGap size={14} className="animate-spin text-zinc-400 motion-reduce:animate-none" aria-hidden="true" />}
-        </div>
-
-        {syncError && (
-          <p role="alert" className="mt-3 text-sm text-rose-600" data-testid="sheet-sync-setting-error">
-            {syncError}
-          </p>
-        )}
+        <SettingSwitch
+          checked={syncEnabled}
+          saving={saving}
+          error={syncError}
+          labelledBy="sheet-sync-heading"
+          testId="sheet-sync-switch"
+          errorTestId="sheet-sync-setting-error"
+          onToggle={() => void toggleSync()}
+        />
 
         <p className="text-sm text-zinc-500 mt-3 max-w-[65ch] leading-relaxed">
           Reads the Employee Master List tab of the company sheet into the app, one way, every night and when
@@ -133,6 +180,26 @@ export function SettingsForm({ initialSettings }: SettingsFormProps) {
           {firstApplied
             ? `First applied ${formatApplied(firstApplied)}. The nightly sync is running while this is on.`
             : 'Not applied yet. The nightly sync starts after the first Apply from the Employees page.'}
+        </p>
+      </div>
+
+      {/* ── Salary payments switch (F14) ──────────────────────────────────── */}
+      <div className="border-t border-zinc-200/60 pt-8 pb-8">
+        <h2 id="salary-payments-heading" className="text-sm font-medium text-zinc-900 mb-6">Salary payments</h2>
+
+        <SettingSwitch
+          checked={paymentsEnabled}
+          saving={paymentsSaving}
+          error={paymentsError}
+          labelledBy="salary-payments-heading"
+          testId="salary-payments-switch"
+          errorTestId="salary-payments-setting-error"
+          onToggle={() => void togglePayments()}
+        />
+
+        <p className="text-sm text-zinc-500 mt-3 max-w-[65ch] leading-relaxed">
+          Turning this off hides Payments and stops new entries. Nothing is deleted. Payroll carries on, so weeks
+          approved while it is off show as owed when you turn it on again, until you record their payments.
         </p>
       </div>
 

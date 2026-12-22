@@ -32,7 +32,11 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Audit Log', href: '/audit-log', icon: <ListChecks size={20} weight="regular" /> },
 ]
 
-export function Sidebar() {
+interface SidebarProps {
+  showPayments: boolean
+}
+
+export function Sidebar({ showPayments }: SidebarProps) {
   const pathname = usePathname()
 
   return (
@@ -46,7 +50,7 @@ export function Sidebar() {
 
       {/* Nav */}
       <nav className="flex flex-col gap-1 flex-1">
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter((item) => showPayments || item.href !== '/payments').map((item) => {
           const isActive = pathname === item.href
           return (
             <Link

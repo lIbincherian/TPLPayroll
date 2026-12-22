@@ -1,6 +1,13 @@
 'use server'
 
-import { setTrackingStart, recordPayments, voidBatch, voidPayment } from '../services/payment.service'
+import { revalidatePath } from 'next/cache'
+import {
+  recordPayments,
+  setSalaryPaymentsEnabled,
+  setTrackingStart,
+  voidBatch,
+  voidPayment,
+} from '../services/payment.service'
 import {
   SalaryPaymentError,
   type RecordPaymentsInput,
@@ -20,6 +27,14 @@ async function run<T>(work: () => Promise<T>): Promise<ActionResult<T>> {
     console.error('[SalaryPaymentsAction]', e)
     return { ok: false, error: 'Something went wrong and nothing is confirmed as saved. Try again.' }
   }
+}
+
+/** The one action here that works while payments are off. */
+export async function setSalaryPaymentsEnabledAction(enabled: boolean): Promise<ActionResult<{ enabled: boolean }>> {
+  const result = await run(() => setSalaryPaymentsEnabled(enabled))
+  // Every page shows the menu, so all of them are refreshed.
+  if (result.ok) revalidatePath('/', 'layout')
+  return result
 }
 
 export async function setTrackingStartAction(weekStart: string): Promise<ActionResult<{ changed: boolean }>> {

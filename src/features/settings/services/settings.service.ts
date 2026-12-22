@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import prisma from '@/lib/prisma'
 import {
   UpdateSettingsSchema,
@@ -14,6 +15,7 @@ function toAppSettings(record: {
   payrollWeekStartDay: string
   employeeSheetSyncEnabled?: boolean | null
   employeeSheetSyncFirstAppliedAt?: Date | null
+  salaryPaymentsEnabled?: boolean
 }): AppSettings {
   return {
     payrollWeekStartDay: record.payrollWeekStartDay as DayOfWeek,
@@ -21,6 +23,7 @@ function toAppSettings(record: {
     docExpiryThresholdDays: 7,
     employeeSheetSyncEnabled: record.employeeSheetSyncEnabled === true,
     employeeSheetSyncFirstAppliedAt: record.employeeSheetSyncFirstAppliedAt?.toISOString() ?? null,
+    salaryPaymentsEnabled: record.salaryPaymentsEnabled !== false,
   }
 }
 
@@ -62,10 +65,31 @@ export async function getEmployeeSheetSyncState(): Promise<{ enabled: boolean; f
   }
 }
 
+// ─── isSalaryPaymentsEnabled ──────────────────────────────────────────────────
+
+/** Read-only: never creates the settings row. No row means payments are on. Throws when the read fails. */
+export async function isSalaryPaymentsEnabled(db: Prisma.TransactionClient = prisma): Promise<boolean> {
+  const stored = await db.settings.findUnique({
+    where: { id: 'singleton' },
+    select: { salaryPaymentsEnabled: true },
+  })
+  return stored?.salaryPaymentsEnabled !== false
+}
+
+/** For links to Payments only: a failed read is logged and shows them, so the page around them still loads. */
+export async function shouldShowPaymentsLinks(): Promise<boolean> {
+  try {
+    return await isSalaryPaymentsEnabled()
+  } catch (e) {
+    console.error('[SalaryPaymentsSwitch]', e)
+    return true
+  }
+}
+
 // ─── updateSettings ───────────────────────────────────────────────────────────
 
 // The payroll week start is locked to Thursday, so any request to change it is rejected without a
-// database write. The one editable setting is the Employee Master sheet sync switch (F13).
+// database write. The one setting it changes is the Employee Master sheet sync switch (F13).
 export async function updateSettings(input: UpdateSettingsInput): Promise<AppSettings> {
   const parsed = UpdateSettingsSchema.safeParse(input)
   if (!parsed.success) {
