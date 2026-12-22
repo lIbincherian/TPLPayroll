@@ -444,4 +444,6 @@ model Settings {
   // F14: the first payroll week whose pay is tracked against payments (UTC midnight Thursday). null = not set up;
   // earlier weeks count as fully paid.
   paymentsTrackedFromWeekStart    DateTime?
+  // F14: off hides salary payments and refuses new entries; nothing is deleted
+  salaryPaymentsEnabled           Boolean   @default(true)
 }

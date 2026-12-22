@@ -19,15 +19,15 @@ const CELIN = 'E2E-PAY-9003'
 
 const ZERO_TOTALS = { totalRegularPay: 0, totalOvertimePay: 0, totalAdditions: 0, totalDeductions: 0, totalNetPayable: 0 }
 
-let originalTracking: { paymentsTrackedFromWeekStart: Date | null; updatedAt: Date } | null = null
+let originalSettings: { paymentsTrackedFromWeekStart: Date | null; salaryPaymentsEnabled: boolean; updatedAt: Date } | null = null
 let ids: Record<string, string> = {}
 
 test.describe.configure({ mode: 'serial' })
 
 /** Puts the Settings row back exactly as the run found it, updatedAt included, or removes it if there was none. */
 async function restoreSettings() {
-  if (originalTracking) {
-    await prisma.$executeRaw`UPDATE "Settings" SET "paymentsTrackedFromWeekStart" = ${originalTracking.paymentsTrackedFromWeekStart}, "updatedAt" = ${originalTracking.updatedAt} WHERE id = 'singleton'`
+  if (originalSettings) {
+    await prisma.$executeRaw`UPDATE "Settings" SET "paymentsTrackedFromWeekStart" = ${originalSettings.paymentsTrackedFromWeekStart}, "salaryPaymentsEnabled" = ${originalSettings.salaryPaymentsEnabled}, "updatedAt" = ${originalSettings.updatedAt} WHERE id = 'singleton'`
   } else {
     await prisma.settings.deleteMany({ where: { id: 'singleton' } })
   }
@@ -61,15 +61,15 @@ async function seedApprovedRun(weekStart: string, pay: Record<string, number>) {
 }
 
 test.beforeAll(async () => {
-  originalTracking = await prisma.settings.findUnique({
+  originalSettings = await prisma.settings.findUnique({
     where: { id: 'singleton' },
-    select: { paymentsTrackedFromWeekStart: true, updatedAt: true },
+    select: { paymentsTrackedFromWeekStart: true, salaryPaymentsEnabled: true, updatedAt: true },
   })
 })
 
 test.beforeEach(async () => {
   await cleanupTestData()
-  await prisma.settings.updateMany({ where: { id: 'singleton' }, data: { paymentsTrackedFromWeekStart: null } })
+  await prisma.settings.updateMany({ where: { id: 'singleton' }, data: { paymentsTrackedFromWeekStart: null, salaryPaymentsEnabled: true } })
   const asha = await createEmployee({ employeeId: ASHA, employeeName: 'Asha Nair' })
   const biju = await createEmployee({ employeeId: BIJU, employeeName: 'Biju Thomas' })
   const celin = await createEmployee({ employeeId: CELIN, employeeName: 'Celin Dsouza', dateOfResignation: '2025-07-09' })
@@ -203,6 +203,67 @@ test('the payment screens fit a phone without the page scrolling sideways', asyn
   await page.getByRole('button', { name: 'Save payment' }).click()
   await expect(page.getByTestId('payment-item')).toContainText('GPay · Overall')
   await expectNoSidewaysScroll()
+})
+
+test('turning payments off in Settings hides them and keeps every payment for when they are on again', async ({ page }) => {
+  const menuLink = page.locator('aside').getByRole('link', { name: 'Payments', exact: true })
+  const paymentsSwitch = page.getByRole('switch', { name: 'Salary payments' })
+
+  await setUp(page)
+  await page.goto(`/payments/${ids[BIJU]}`)
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  await page.getByLabel('Amount (₹)').fill('1000')
+  await page.getByRole('button', { name: 'Save payment' }).click()
+  await expect(page.getByTestId('total-outstanding')).toHaveText('₹2,000')
+
+  await test.step('off: the menu link goes without a reload', async () => {
+    await page.goto('/settings')
+    await expect(menuLink).toBeVisible()
+    await page.evaluate(() => Object.assign(window, { notReloaded: true }))
+    await paymentsSwitch.click()
+    await expect(paymentsSwitch).toHaveAttribute('aria-checked', 'false')
+    await expect(menuLink).toHaveCount(0)
+    expect(await page.evaluate(() => 'notReloaded' in window)).toBe(true)
+  })
+
+  await test.step('off: direct links show only the card, and the profile has no link', async () => {
+    for (const path of ['/payments', `/payments/${ids[BIJU]}`, '/payments/no-such-employee']) {
+      const response = await page.goto(path)
+      expect(response?.status()).toBe(200)
+      expect(await response?.text()).not.toContain('Biju Thomas')
+      await expect(page.getByRole('heading', { level: 1, name: 'Payments are turned off' })).toBeVisible()
+    }
+    await page.goto(`/employees/${ids[BIJU]}`)
+    await expect(page.getByRole('heading', { level: 1, name: 'Biju Thomas' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Payments', exact: true })).toHaveCount(0)
+  })
+
+  await test.step('on again: the link is back and the balance is the same', async () => {
+    await page.goto('/payments')
+    await page.getByRole('link', { name: 'Open Settings' }).click()
+    await paymentsSwitch.click()
+    await expect(menuLink).toBeVisible()
+    await menuLink.click()
+    await expect(row(page, BIJU).getByTestId('row-balance')).toHaveText('₹2,000')
+  })
+})
+
+test('an entry open when payments are turned off is refused and keeps what was typed', async ({ page, context }) => {
+  await setUp(page)
+  await page.goto(`/payments/${ids[BIJU]}`)
+  await page.getByRole('button', { name: 'Record a payment' }).click()
+  await page.getByLabel('Amount (₹)').fill('1000')
+
+  const settings = await context.newPage()
+  await settings.goto('/settings')
+  const paymentsSwitch = settings.getByRole('switch', { name: 'Salary payments' })
+  await paymentsSwitch.click()
+  await expect(paymentsSwitch).toHaveAttribute('aria-checked', 'false')
+
+  await page.getByRole('button', { name: 'Save payment' }).click()
+  await expect(page.getByText(/Payments are turned off, so nothing was saved/)).toBeVisible()
+  await expect(page.getByLabel('Amount (₹)')).toHaveValue('1000')
+  expect(await prisma.salaryPayment.count({ where: { employeeId: ids[BIJU] } })).toBe(0)
 })
 
 test('an unknown employee gives the not-found page', async ({ page }) => {

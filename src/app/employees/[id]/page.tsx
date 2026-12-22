@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation'
 import { AppShell } from '@/components/layout/AppShell'
 import { EmployeeProfile } from '@/features/employee-management/components/EmployeeProfile'
 import { getEmployeeById, getEmployeeWageHistory } from '@/features/employee-management/services/employee.service'
+import { shouldShowPaymentsLinks } from '@/features/settings/services/settings.service'
 import { EmployeeServiceError } from '@/features/employee-management/types/employee.types'
 
 export const dynamic = 'force-dynamic'
@@ -42,9 +43,11 @@ export default async function EmployeeProfilePage({ params }: EmployeeProfilePag
     throw e
   }
 
+  const showPayments = await shouldShowPaymentsLinks()
+
   return (
     <AppShell>
-      <EmployeeProfile employee={employee} wageHistory={wageHistory} />
+      <EmployeeProfile employee={employee} wageHistory={wageHistory} showPayments={showPayments} />
     </AppShell>
   )
 }

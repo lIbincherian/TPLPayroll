@@ -78,6 +78,7 @@ export type RecordPaymentsInput = z.input<typeof RecordPaymentsSchema>
 export type ParsedRecordPayments = z.output<typeof RecordPaymentsSchema>
 
 export const SetTrackingStartSchema = z.object({ weekStart: thursday })
+export const SetSalaryPaymentsEnabledSchema = z.boolean('Choose on or off.')
 export const VoidPaymentSchema = z.object({ paymentId: z.string().min(1), reason: voidReason })
 export const VoidBatchSchema = z.object({ batchId: z.string().min(1), reason: voidReason })
 
@@ -192,6 +193,7 @@ export class SalaryPaymentError extends Error {
   constructor(
     public readonly code:
       | 'VALIDATION_ERROR'
+      | 'PAYMENTS_OFF'
       | 'NOT_SET_UP'
       | 'START_WEEK_IN_FUTURE'
       | 'START_WEEK_TOO_EARLY'

@@ -4,9 +4,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 const m = vi.hoisted(() => ({
   prisma: { settings: { findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() } },
   updateSettingsAction: vi.fn(),
+  setSalaryPaymentsEnabledAction: vi.fn(),
 }))
 vi.mock('@/lib/prisma', () => ({ default: m.prisma }))
 vi.mock('@/features/settings/actions/settings.actions', () => ({ updateSettingsAction: m.updateSettingsAction }))
+vi.mock('@/features/salary-payments/actions/salary-payments.actions', () => ({
+  setSalaryPaymentsEnabledAction: m.setSalaryPaymentsEnabledAction,
+}))
 
 import { SettingsForm } from '@/features/settings/components/SettingsForm'
 import {
@@ -23,6 +27,7 @@ const OFF: AppSettings = {
   docExpiryThresholdDays: 7,
   employeeSheetSyncEnabled: false,
   employeeSheetSyncFirstAppliedAt: null,
+  salaryPaymentsEnabled: true,
 }
 
 beforeEach(() => {
@@ -32,7 +37,7 @@ beforeEach(() => {
 describe('SettingsForm sheet sync switch', () => {
   it('renders an off switch and the not-applied-yet note', () => {
     render(<SettingsForm initialSettings={OFF} />)
-    const sw = screen.getByRole('switch')
+    const sw = screen.getByTestId('sheet-sync-switch')
     expect(sw).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByText('Employee Master sheet sync')).toBeInTheDocument()
     expect(screen.getByTestId('sheet-sync-first-applied')).toHaveTextContent('Not applied yet')
@@ -40,30 +45,30 @@ describe('SettingsForm sheet sync switch', () => {
 
   it('shows the first-applied time once set', () => {
     render(<SettingsForm initialSettings={{ ...OFF, employeeSheetSyncEnabled: true, employeeSheetSyncFirstAppliedAt: '2026-11-24T10:00:00.000Z' }} />)
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('sheet-sync-switch')).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByTestId('sheet-sync-first-applied')).toHaveTextContent('First applied')
   })
 
   it('toggling saves via updateSettingsAction and reflects the result', async () => {
     m.updateSettingsAction.mockResolvedValue({ ok: true, data: { ...OFF, employeeSheetSyncEnabled: true } })
     render(<SettingsForm initialSettings={OFF} />)
-    fireEvent.click(screen.getByRole('switch'))
-    await waitFor(() => expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true'))
+    fireEvent.click(screen.getByTestId('sheet-sync-switch'))
+    await waitFor(() => expect(screen.getByTestId('sheet-sync-switch')).toHaveAttribute('aria-checked', 'true'))
     expect(m.updateSettingsAction).toHaveBeenCalledWith({ employeeSheetSyncEnabled: true })
   })
 
   it('a failed save leaves the switch as it was and shows the error', async () => {
     m.updateSettingsAction.mockResolvedValue({ ok: false, error: 'Nope' })
     render(<SettingsForm initialSettings={OFF} />)
-    fireEvent.click(screen.getByRole('switch'))
+    fireEvent.click(screen.getByTestId('sheet-sync-switch'))
     expect(await screen.findByTestId('sheet-sync-setting-error')).toHaveTextContent('Nope')
-    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByTestId('sheet-sync-switch')).toHaveAttribute('aria-checked', 'false')
   })
 
   it('a thrown save shows a network error', async () => {
     m.updateSettingsAction.mockRejectedValue(new Error('x'))
     render(<SettingsForm initialSettings={OFF} />)
-    fireEvent.click(screen.getByRole('switch'))
+    fireEvent.click(screen.getByTestId('sheet-sync-switch'))
     expect(await screen.findByTestId('sheet-sync-setting-error')).toBeInTheDocument()
   })
 
@@ -71,7 +76,7 @@ describe('SettingsForm sheet sync switch', () => {
     render(<SettingsForm initialSettings={OFF} />)
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
-    expect(screen.getAllByRole('switch')).toHaveLength(1)
+    expect(screen.getAllByRole('switch')).toHaveLength(2)
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 })
@@ -121,6 +126,7 @@ describe('settings service (F13)', () => {
     const arg = m.prisma.settings.upsert.mock.calls[0][0]
     expect(arg.update).toMatchObject({ employeeSheetSyncEnabled: true, payrollWeekStartDay: 'THURSDAY' })
     expect(arg.update).not.toHaveProperty('employeeSheetSyncFirstAppliedAt')
+    expect(Object.keys({ ...arg.update, ...arg.create }).sort()).toEqual(['employeeSheetSyncEnabled', 'id', 'payrollWeekStartDay'])
   })
 
   it('turning the switch off never clears firstAppliedAt', async () => {

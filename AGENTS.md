@@ -79,8 +79,12 @@ The schema is managed with Prisma Migrate. `prisma/migrations/` is the source of
 - **Salary Payments (F14)** (`src/features/salary-payments/`):
   - Only payments are stored. Balances, week statuses and Paid ahead are worked out on every read by the pure `lib/allocation.ts`, in integer paise, from the current revision of approved or revised runs. Corrections need no repair step.
   - `loadBalances` in `services/balance.service.ts` is the only source of balances. Every screen, report and check uses it; never work out a balance another way.
-  - Recording, voiding and start-week changes run in `withPaymentsLock` (`services/payment.service.ts`): one transaction that takes the shared advisory lock first and reads everything after it.
+  - Recording, voiding, start-week changes and the on/off switch run in `withPaymentsLock` (`services/payment.service.ts`): one transaction that takes the shared advisory lock first and reads everything after it.
   - Payments are never edited or deleted, only voided with a reason.
+  - The `Settings` switch `salaryPaymentsEnabled` (default on; a missing row counts as on) turns the feature off. Off hides the menu item and the profile link, `/payments` and `/payments/[employeeId]` show one card and load no payment data, and nothing is deleted.
+  - While off, recording, voiding and start-week changes throw `PAYMENTS_OFF`. The check reads the switch inside `withPaymentsLock` before any other database check; in `recordPayments` it comes straight after the saved-batch lookup, so a resubmit still reports "already saved". Any new write to payments needs the same check. If the switch can't be read, nothing is saved.
+  - Only `setSalaryPaymentsEnabled` (`services/payment.service.ts`) changes the switch, with one `SALARY_PAYMENT` audit entry; `updateSettings` never does.
+  - `AppShell` reads the switch on every request (`await connection()`), so no page that uses it is prerendered. If that read fails, the menu and profile still show Payments.
   - Three CHECK constraints (amount above 0, a known method or none, `voidedAt` and `voidReason` set together) exist only in the F14 migration SQL, because Prisma can't express them. `src/__tests__/db/f14-payments.db.test.ts` covers them; it runs only with `F14_TEST_DB_URL` pointing at localhost.
 
 ## Software factory

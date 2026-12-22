@@ -60,11 +60,20 @@ Each one is a named test in `src/features/salary-payments/__tests__/allocation.t
 - A week-tied batch needs a tracked, approved week with everyone in its current revision; otherwise it is refused and the people are named.
 - **More than owed:** compared with the week's balance when tied, otherwise with everything outstanding. Nothing is saved until the user confirms.
 - **Resubmits:** the client makes the batch id once per entry. The same id with the same content is reported as already saved; with different content it is refused.
-- Recording, voiding and start-week changes share one advisory lock, and each writes one audit entry (`SALARY_PAYMENT`) in the same transaction.
+- Recording, voiding, start-week changes and the on/off switch share one advisory lock, and each writes one audit entry (`SALARY_PAYMENT`) in the same transaction.
 
 ### Voiding
 
 Payments can't be edited or deleted. Voiding needs a reason and works for one payment or for what is still active in its batch. Voided payments stay visible, struck through, and stop counting.
+
+### Turning payments off
+
+- "Salary payments" in Settings (`Settings.salaryPaymentsEnabled`) is on by default, also when there is no settings row. It saves on toggle, and the menu follows without a reload.
+- Off hides Payments and refuses recording, voiding and start-week changes with `PAYMENTS_OFF`. Nothing is deleted: payments, voids, balances and the start week are the same when it is turned on again.
+- Payroll carries on, so weeks approved while payments are off show as owed afterwards, until their payments are recorded.
+- The switch is read inside the lock, before any other database check. Recording first looks for a saved batch, so a resubmit of one is still reported as already saved.
+- Each real change writes one `SALARY_PAYMENT` audit entry with the old and new values. The audit log keeps showing payment entries while payments are off.
+- If the switch can't be read, the menu and profile still show Payments, the payment pages show their load error, and nothing can be saved.
 
 ## Screens
 
@@ -74,14 +83,18 @@ Payments can't be edited or deleted. Voiding needs a reason and works for one pa
 | `/payments` | Totals (Paid ahead on its own), the employee list with Owing, Paid ahead and All filters and search, and changing the start week |
 | Batch entry on `/payments` | Shared details, then a tick and an amount per person. Ticking fills `min(default amount, balance)`; an amount the user typed is never overwritten |
 | `/payments/[employeeId]` | Week-by-week balances, every payment, recording one payment, and voiding |
+| Both pages, payments turned off | One card that says so, with a link to Settings. No employee or payment data is loaded, so an unknown employee gets the card too |
+| `/settings`, "Salary payments" | The on/off switch and what turning it off does |
 
-"Payments" follows "Adjustments" in the sidebar and the mobile menu, and the employee profile links to that employee's payments.
+"Payments" follows "Adjustments" in the sidebar and the mobile menu, and the employee profile links to that employee's payments. Both links are hidden while payments are off.
 
 ## E2E Tests (`e2e/salary-payments/`)
 
 1. Set up → batch with one changed amount and an overpayment confirmation → employee page → void → Paid ahead used by a newly approved week → audit log.
 2. The payment screens fit a 375 px phone without the page scrolling sideways.
-3. An unknown employee gives the not-found page.
+3. Payments turned off in Settings: the menu link goes without a reload, direct links show the card, and the balance is the same once turned on again.
+4. An entry that was open when payments were turned off is refused and keeps what was typed.
+5. An unknown employee gives the not-found page.
 
 ## Still to do
 

@@ -5,8 +5,10 @@ import { LoadErrorBanner } from '@/features/attendance-sync/components/LoadError
 import { EmployeePaymentsHeader } from '@/features/salary-payments/components/EmployeePaymentsHeader'
 import { EmployeePaymentsView } from '@/features/salary-payments/components/EmployeePaymentsView'
 import { PaymentsNotSetUp } from '@/features/salary-payments/components/PaymentsNotSetUp'
+import { PaymentsTurnedOff } from '@/features/salary-payments/components/PaymentsTurnedOff'
 import { EmployeePaymentsSkeleton } from '@/features/salary-payments/components/PaymentsSkeletons'
 import { getEmployeePayments, getPaymentEmployee } from '@/features/salary-payments/services/balance.service'
+import { isSalaryPaymentsEnabled } from '@/features/settings/services/settings.service'
 
 export const dynamic = 'force-dynamic'
 
@@ -33,14 +35,24 @@ async function EmployeePaymentsContent({ employeeId }: { employeeId: string }) {
 export default async function EmployeePaymentsPage({ params }: Props) {
   const { employeeId } = await params
 
+  let enabled
   let employee
   try {
-    employee = await getPaymentEmployee(employeeId)
+    // Read before any employee data, so none is loaded while payments are off.
+    enabled = await isSalaryPaymentsEnabled()
+    employee = enabled ? await getPaymentEmployee(employeeId) : null
   } catch (e) {
     console.error('[EmployeePaymentsPage]', e)
     return (
       <AppShell>
         <LoadErrorBanner message="Couldn't load this employee's payments." />
+      </AppShell>
+    )
+  }
+  if (!enabled) {
+    return (
+      <AppShell>
+        <PaymentsTurnedOff />
       </AppShell>
     )
   }
