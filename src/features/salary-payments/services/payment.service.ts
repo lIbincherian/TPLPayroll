@@ -32,8 +32,8 @@ const PAYMENTS_MAX_WAIT_MS = 20_000
 type Tx = Prisma.TransactionClient
 
 /**
- * Recording, voiding, start-week changes and the on/off switch run here: one transaction that first takes the shared payments lock,
- * so everything the work reads is settled and two saves never overlap.
+ * Recording, voiding, start-week changes and the on/off switch run here: one transaction that first takes the
+ * shared payments lock, so everything the work reads is settled and two saves never overlap.
  */
 function withPaymentsLock<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
   return prisma.$transaction(
