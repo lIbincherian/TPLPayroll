@@ -6,7 +6,7 @@ import { ArrowsClockwise, Plus, Prohibit } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { formatDate } from '@/features/attendance-sync/lib/format'
-import { formatPaise, METHOD_LABELS, paymentTarget, weekLabel } from '../lib/format'
+import { formatPaise, paymentDetails, weekLabel } from '../lib/format'
 import type { EmployeePayments, PaymentRecord } from '../types/salary-payments.types'
 import { PRIMARY_BUTTON_CLASS } from './fields'
 import { PaymentsTotals } from './PaymentsTotals'
@@ -97,9 +97,7 @@ function PaymentItem({ payment, onVoid }: { payment: PaymentRecord; onVoid: () =
         {formatPaise(payment.amountPaise)}
       </span>
       <div className="min-w-0 text-sm text-zinc-600 md:order-2">
-        <p className={cn(struck)}>
-          {METHOD_LABELS[payment.method]} · {paymentTarget(payment.weekStart)}
-        </p>
+        <p className={cn(struck)}>{paymentDetails(payment.method, payment.weekStart).join(' · ')}</p>
         {details.length > 0 && (
           <dl className={cn('mt-0.5 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-zinc-500', struck)}>
             {details.map((detail) => (

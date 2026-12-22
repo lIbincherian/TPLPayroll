@@ -74,8 +74,9 @@ export function VoidPaymentDialog({ payment, onClose }: VoidPaymentDialogProps) 
         <form onSubmit={submit} noValidate>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
-            Paid on {formatDate(payment.paymentDate)} ({METHOD_LABELS[payment.method]}). Voided payments stay in the
-            list but stop counting. This can&apos;t be undone.
+            Paid on {formatDate(payment.paymentDate)}
+            {payment.method && ` (${METHOD_LABELS[payment.method]})`}. Voided payments stay in the list but stop counting.
+            This can&apos;t be undone.
           </AlertDialogDescription>
 
           {count > 1 && (

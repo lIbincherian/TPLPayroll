@@ -19,6 +19,11 @@ export function weekLabel(weekStart: ISODate): string {
   return formatWeekLabel(weekFromStartISO(weekStart))
 }
 
+/** How it was paid and which salary it is for: "Cash", "Overall". Without a method, only the salary. */
+export function paymentDetails(method: PaymentMethod | null, weekStart: ISODate | null): string[] {
+  return method === null ? [paymentTarget(weekStart)] : [METHOD_LABELS[method], paymentTarget(weekStart)]
+}
+
 /** Which salary a payment is for. */
 export function paymentTarget(weekStart: ISODate | null): string {
   return weekStart === null ? 'Overall' : weekLabel(weekStart)

@@ -81,7 +81,7 @@ The schema is managed with Prisma Migrate. `prisma/migrations/` is the source of
   - `loadBalances` in `services/balance.service.ts` is the only source of balances. Every screen, report and check uses it; never work out a balance another way.
   - Recording, voiding and start-week changes run in `withPaymentsLock` (`services/payment.service.ts`): one transaction that takes the shared advisory lock first and reads everything after it.
   - Payments are never edited or deleted, only voided with a reason.
-  - Three CHECK constraints (amount above 0, known method, `voidedAt` and `voidReason` set together) exist only in the F14 migration SQL, because Prisma can't express them. `src/__tests__/db/f14-payments.db.test.ts` covers them; it runs only with `F14_TEST_DB_URL` pointing at localhost.
+  - Three CHECK constraints (amount above 0, a known method or none, `voidedAt` and `voidReason` set together) exist only in the F14 migration SQL, because Prisma can't express them. `src/__tests__/db/f14-payments.db.test.ts` covers them; it runs only with `F14_TEST_DB_URL` pointing at localhost.
 
 ## Software factory
 

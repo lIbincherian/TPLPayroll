@@ -72,7 +72,7 @@ describe('recordPayments: validation', () => {
     ['a negative amount', entry([['anita', '-1']]), /above 0/],
     ['three decimals', entry([['anita', '1.234']]), /2 decimals/],
     ['an amount that does not fit', entry([['anita', '100000000']]), /too large/],
-    ['an unknown method', entry([['anita', '100']], { method: 'CHEQUE' as never }), /how it was paid/],
+    ['an unknown method', entry([['anita', '100']], { method: 'CHEQUE' as never }), /method is not valid/],
     ['a date that does not exist', entry([['anita', '100']], { paymentDate: '2026-02-30' }), /payment date/],
     ['a week that is not a Thursday', entry([['anita', '100']], { weekStart: '2026-12-04' }), /Thursday/],
     ['an employee twice', entry([['anita', '100'], ['anita', '200']]), /twice/],
@@ -150,6 +150,22 @@ describe('recordPayments: saving', () => {
     expect(db().tables.payments[0]).toMatchObject({ transactionReference: null, paidTo: 'Ravi' })
   })
 
+  it('needs no method: stores null, and the audit entries read well without one', async () => {
+    const input = entry([['anita', '100']], { method: null })
+    await recordPayments(input)
+    expect(await recordPayments(input)).toMatchObject({ status: 'ALREADY_SAVED' })
+    expect(db().tables.batches[0].method).toBeNull()
+    await voidBatch({ batchId: BATCH_A, reason: 'Mistake' })
+    expect(db().tables.audits.map((audit) => audit.detailsJson.summary)).toEqual([
+      'Recorded ₹100 for Anita Rao on 20 Dec 2026 (Overall)',
+      'Voided ₹100 for Anita Rao, paid on 20 Dec 2026: Mistake',
+    ])
+  })
+
+  it('refuses an empty method', async () => {
+    await expect(recordPayments(entry([['anita', '100']], { method: '' as never }))).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+  })
+
   it('takes the lock before it reads anything', async () => {
     await recordPayments(entry([['anita', '100']]))
     expect(db().calls[0]).toBe('lock')
@@ -217,6 +233,7 @@ describe('recordPayments: resubmits', () => {
     ['person', entry([['bala', '100']])],
     ['date', entry([['anita', '100']], { paymentDate: '2026-12-19' })],
     ['method', entry([['anita', '100']], { method: 'CASH' })],
+    ['method, now missing', entry([['anita', '100']], { method: null })],
     ['week', entry([['anita', '100']], { weekStart: W1 })],
     ['note', entry([['anita', '100']], { note: 'other' })],
   ])('refuses the same id with a different %s and leaves the saved batch alone', async (_what, changed) => {

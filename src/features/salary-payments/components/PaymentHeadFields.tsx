@@ -6,33 +6,25 @@ import { CONTROL_CLASS, Field } from './fields'
 
 export interface PaymentHead {
   paymentDate: string
+  /** '' = not recorded. */
   method: PaymentMethod | ''
   /** '' = overall. */
   weekStart: ISODate | ''
   note: string
 }
 
-export type PaymentHeadErrors = Partial<Record<'paymentDate' | 'method', string>>
+export const PAYMENT_DATE_ID = 'payment-date'
 
-/** The control to go to first when the details are refused; null when they are fine. */
-export function firstInvalidHeadField(errors: PaymentHeadErrors): string | null {
-  if (errors.paymentDate) return 'payment-date'
-  return errors.method ? 'payment-method' : null
-}
-
-export function checkPaymentHead(head: PaymentHead, trackedFrom: ISODate, today: ISODate): PaymentHeadErrors {
-  const errors: PaymentHeadErrors = {}
-  if (!head.paymentDate) errors.paymentDate = 'Choose a payment date.'
-  else if (head.paymentDate < trackedFrom || head.paymentDate > today) {
-    errors.paymentDate = `Choose a date from ${formatDate(trackedFrom)} to today.`
-  }
-  if (!head.method) errors.method = 'Choose how it was paid.'
-  return errors
+/** What is wrong with the date, the only shared field that can be refused; null when it is fine. */
+export function checkPaymentDate(paymentDate: string, trackedFrom: ISODate, today: ISODate): string | null {
+  if (!paymentDate) return 'Choose a payment date.'
+  if (paymentDate < trackedFrom || paymentDate > today) return `Choose a date from ${formatDate(trackedFrom)} to today.`
+  return null
 }
 
 interface FieldsProps {
   head: PaymentHead
-  errors: PaymentHeadErrors
+  dateError: string | null
   trackedFrom: ISODate
   today: ISODate
   weeks: ISODate[]
@@ -41,34 +33,32 @@ interface FieldsProps {
 }
 
 /** Date, method and week: the fields a batch and a single payment share. */
-export function PaymentHeadFields({ head, errors, trackedFrom, today, weeks, disabled, onChange }: FieldsProps) {
+export function PaymentHeadFields({ head, dateError, trackedFrom, today, weeks, disabled, onChange }: FieldsProps) {
   return (
     <>
-      <Field id="payment-date" label="Payment date" error={errors.paymentDate}>
+      <Field id={PAYMENT_DATE_ID} label="Payment date" error={dateError}>
         <input
-          id="payment-date"
+          id={PAYMENT_DATE_ID}
           type="date"
           value={head.paymentDate}
           min={trackedFrom}
           max={today}
           onChange={(e) => onChange({ paymentDate: e.target.value })}
           disabled={disabled}
-          aria-invalid={errors.paymentDate ? true : undefined}
-          aria-describedby={errors.paymentDate ? 'payment-date-help' : undefined}
+          aria-invalid={dateError ? true : undefined}
+          aria-describedby={dateError ? `${PAYMENT_DATE_ID}-help` : undefined}
           className={CONTROL_CLASS}
         />
       </Field>
-      <Field id="payment-method" label="Method" error={errors.method}>
+      <Field id="payment-method" label="Method (optional)">
         <select
           id="payment-method"
           value={head.method}
           onChange={(e) => onChange({ method: e.target.value as PaymentMethod | '' })}
           disabled={disabled}
-          aria-invalid={errors.method ? true : undefined}
-          aria-describedby={errors.method ? 'payment-method-help' : undefined}
           className={CONTROL_CLASS}
         >
-          <option value="">Choose a method</option>
+          <option value="">Not recorded</option>
           {PAYMENT_METHODS.map((method) => (
             <option key={method} value={method}>
               {METHOD_LABELS[method]}

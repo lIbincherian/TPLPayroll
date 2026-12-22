@@ -8,7 +8,7 @@ import { toUtcDate } from '@/features/attendance-sync/lib/week'
 
 interface Employee { id: string; employeeId: string; employeeName: string; isActive: boolean; dateOfResignation: Date | null; bankAccount: string }
 interface Run { weekStart: string; approved: boolean; correcting: boolean; revisions: Array<{ isCurrent: boolean; pay: Record<string, string> }> }
-interface Batch { id: string; paymentDate: Date; method: string; payrollWeekStartDate: Date | null; note: string | null; createdAt: Date }
+interface Batch { id: string; paymentDate: Date; method: string | null; payrollWeekStartDate: Date | null; note: string | null; createdAt: Date }
 interface Payment { id: string; batchId: string; employeeId: string; amount: Prisma.Decimal; transactionReference: string | null; paidTo: string | null; voidedAt: Date | null; voidReason: string | null }
 interface Audit { actionType: string; entityType: string; entityId: string; detailsJson: { summary: string } & Record<string, unknown> }
 

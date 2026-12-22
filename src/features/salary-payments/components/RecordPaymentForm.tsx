@@ -21,14 +21,7 @@ import {
   SECONDARY_BUTTON_CLASS,
 } from './fields'
 import { OverpaymentDialog } from './OverpaymentDialog'
-import {
-  checkPaymentHead,
-  firstInvalidHeadField,
-  NoteField,
-  PaymentHeadFields,
-  type PaymentHead,
-  type PaymentHeadErrors,
-} from './PaymentHeadFields'
+import { checkPaymentDate, NoteField, PAYMENT_DATE_ID, PaymentHeadFields, type PaymentHead } from './PaymentHeadFields'
 
 interface RecordPaymentFormProps {
   employeeId: string
@@ -46,7 +39,7 @@ export function RecordPaymentForm({ employeeId, trackedFrom, today, outstandingP
   const [amount, setAmount] = useState('')
   const [transactionReference, setTransactionReference] = useState('')
   const [paidTo, setPaidTo] = useState('')
-  const [headErrors, setHeadErrors] = useState<PaymentHeadErrors>({})
+  const [dateError, setDateError] = useState<string | null>(null)
   const [amountError, setAmountError] = useState<string | null>(null)
   const { pending, error, setError, overpayments, clearOverpayments, save } = useRecordPayments(close)
 
@@ -59,18 +52,19 @@ export function RecordPaymentForm({ employeeId, trackedFrom, today, outstandingP
   const balancePaise = balanceToPay({ outstandingPaise, weeks }, head.weekStart || null) ?? 0
 
   function submit(confirmOverpayment = false) {
-    const errors = checkPaymentHead(head, trackedFrom, today)
+    const invalidDate = checkPaymentDate(head.paymentDate, trackedFrom, today)
     const parsed = parsePaymentAmount(amount)
-    setHeadErrors(errors)
+    setDateError(invalidDate)
     setAmountError(parsed.ok ? null : parsed.error)
     setError(null)
-    const invalidField = parsed.ok ? firstInvalidHeadField(errors) : 'payment-amount'
-    if (invalidField) focusField(invalidField)
-    if (invalidField || !head.method) return
+    if (!parsed.ok || invalidDate) {
+      focusField(parsed.ok ? PAYMENT_DATE_ID : 'payment-amount')
+      return
+    }
     void save(
       {
         paymentDate: head.paymentDate,
-        method: head.method,
+        method: head.method || null,
         weekStart: head.weekStart || null,
         note: head.note,
         payments: [{ employeeId, amount, transactionReference, paidTo }],
@@ -121,14 +115,14 @@ export function RecordPaymentForm({ employeeId, trackedFrom, today, outstandingP
           </Field>
           <PaymentHeadFields
             head={head}
-            errors={headErrors}
+            dateError={dateError}
             trackedFrom={trackedFrom}
             today={today}
             weeks={weeks.map((week) => week.weekStart)}
             disabled={pending}
             onChange={(change) => {
               setHead({ ...head, ...change })
-              setHeadErrors({})
+              setDateError(null)
             }}
           />
           <Field id="payment-reference" label="Reference (optional)" className="xl:col-span-2">

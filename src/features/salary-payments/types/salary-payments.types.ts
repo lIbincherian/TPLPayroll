@@ -44,7 +44,8 @@ export const RecordPaymentsSchema = z.object({
   /** Made by the client once per entry and kept across retries. */
   batchId: z.guid('The batch id is not valid.').transform((id) => id.toLowerCase()),
   paymentDate: isoDate,
-  method: z.enum(PAYMENT_METHODS, 'Choose how it was paid.'),
+  /** null = not recorded. */
+  method: z.enum(PAYMENT_METHODS, 'The payment method is not valid.').nullable(),
   /** The salary week the payments are tied to; null = overall. */
   weekStart: thursday.nullable(),
   note: optionalText('The note', NOTE_MAX_LENGTH),
@@ -163,7 +164,8 @@ export interface PaymentRecord {
   id: string
   batchId: string
   paymentDate: ISODate
-  method: PaymentMethod
+  /** null = not recorded. */
+  method: PaymentMethod | null
   weekStart: ISODate | null
   amountPaise: number
   transactionReference: string | null

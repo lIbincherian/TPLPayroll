@@ -61,7 +61,7 @@ function openBatch() {
 }
 const amountOf = (name: string) => screen.getByLabelText<HTMLInputElement>(`Amount for ${name}`)
 const saveBatch = () => fireEvent.click(screen.getByRole('button', { name: 'Save payments' }))
-const chooseMethod = () => fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'CASH' } })
+const chooseMethod = () => fireEvent.change(screen.getByLabelText('Method (optional)'), { target: { value: 'CASH' } })
 
 describe('StartWeekCard', () => {
   it('says earlier weeks count as paid and needs a choice before saving', async () => {
@@ -143,14 +143,25 @@ describe('the batch grid', () => {
     expect(screen.queryByLabelText('Pay Bala Singh')).toBeNull()
   })
 
-  it('needs a method and valid amounts before it saves', () => {
+  it('saves without a method, as null', async () => {
+    openBatch()
+    expect(screen.getByLabelText<HTMLSelectElement>('Method (optional)').selectedOptions[0]).toHaveTextContent('Not recorded')
+    fireEvent.click(screen.getByLabelText('Pay Anita Rao'))
+    actions.recordPaymentsAction.mockResolvedValueOnce(saved)
+    saveBatch()
+    await screen.findByTestId('payments-view')
+    expect(actions.recordPaymentsAction).toHaveBeenCalledWith(expect.objectContaining({ method: null }))
+  })
+
+  it('needs a valid date and valid amounts before it saves', () => {
     openBatch()
     fireEvent.click(screen.getByLabelText('Pay Chitra Devi'))
+    fireEvent.change(screen.getByLabelText('Payment date'), { target: { value: '' } })
     saveBatch()
-    expect(screen.getByLabelText('Method')).toHaveAttribute('aria-invalid', 'true')
-    expect(screen.getByLabelText('Method')).toHaveFocus()
-    expect(screen.getByTestId('payment-form-error')).toHaveTextContent('Choose how it was paid.')
-    chooseMethod()
+    expect(screen.getByLabelText('Payment date')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByLabelText('Payment date')).toHaveFocus()
+    expect(screen.getByTestId('payment-form-error')).toHaveTextContent('Choose a payment date.')
+    fireEvent.change(screen.getByLabelText('Payment date'), { target: { value: '2026-12-22' } })
     expect(screen.queryByTestId('payment-form-error')).toBeNull()
 
     // The search hides the row with the bad amount: saving shows it again and goes there.
@@ -320,6 +331,19 @@ describe('EmployeePaymentsView', () => {
     expect(within(item).queryByRole('button')).toBeNull()
   })
 
+  it('reads well when no method was recorded', async () => {
+    render(<EmployeePaymentsView employeeId="anita" data={data({ payments: [payment({ method: null })] })} />)
+    expect(screen.getByText('Overall')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Void ₹2,000/ }))
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Paid on 20 Dec 2026. Voided payments stay')
+  })
+
+  it('says the method in the void dialog when there is one', async () => {
+    render(<EmployeePaymentsView employeeId="anita" data={data({ payments: [payment({})] })} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Void ₹2,000/ }))
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Paid on 20 Dec 2026 (GPay). Voided payments stay')
+  })
+
   it('voids a whole batch after saying how many people and how much, and needs a reason', async () => {
     render(
       <EmployeePaymentsView
@@ -349,9 +373,7 @@ describe('EmployeePaymentsView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save payment' }))
     expect(screen.getByLabelText('Amount (₹)')).toHaveFocus()
     fireEvent.change(screen.getByLabelText('Amount (₹)'), { target: { value: '1500.50' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save payment' }))
-    expect(screen.getByLabelText('Method')).toHaveFocus()
-    fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'BANK_TRANSFER' } })
+    fireEvent.change(screen.getByLabelText('Method (optional)'), { target: { value: 'BANK_TRANSFER' } })
     fireEvent.change(screen.getByLabelText('Salary week'), { target: { value: W1 } })
 
     actions.recordPaymentsAction.mockResolvedValueOnce({ ok: false, error: 'Refused.', code: 'X' })

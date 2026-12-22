@@ -220,7 +220,7 @@ export async function getEmployeePayments(employeeId: string): Promise<EmployeeP
       id: row.id,
       batchId: row.batchId,
       paymentDate: toISODate(row.batch.paymentDate),
-      method: row.batch.method as PaymentMethod,
+      method: row.batch.method as PaymentMethod | null,
       weekStart: row.batch.payrollWeekStartDate ? toISODate(row.batch.payrollWeekStartDate) : null,
       amountPaise: columnToPaise(row.amount),
       transactionReference: row.transactionReference,

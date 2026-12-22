@@ -199,11 +199,21 @@ describe.skipIf(!enabled)('F14 payments (real database)', { timeout: 120000 }, (
   })
 
   describe('CHECK constraints', () => {
-    const insertBatch = (id: string, method: string) =>
+    const insertBatch = (id: string, method: string | null) =>
       prisma.$executeRaw`INSERT INTO "SalaryPaymentBatch" ("id", "paymentDate", "method") VALUES (${id}, '2020-04-10', ${method})`
 
-    it('rejects an unknown method', async () => {
-      await expect(insertBatch(newBatchId(), 'CHEQUE')).rejects.toThrow(/SalaryPaymentBatch_method_known/)
+    it('accepts a batch without a method, and a resubmit of it is already saved', async () => {
+      const input = entry('1000', { method: null })
+      expect((await payments.recordPayments(input)).status).toBe('SAVED')
+      expect((await payments.recordPayments(input)).status).toBe('ALREADY_SAVED')
+      await expect(payments.recordPayments({ ...input, method: 'CASH' })).rejects.toMatchObject({ code: 'BATCH_CONFLICT' })
+      expect(await prisma.salaryPaymentBatch.findUnique({ where: { id: input.batchId } })).toMatchObject({ method: null })
+    })
+
+    it('rejects an unknown or empty method', async () => {
+      for (const method of ['CHEQUE', '']) {
+        await expect(insertBatch(newBatchId(), method)).rejects.toThrow(/SalaryPaymentBatch_method_known/)
+      }
     })
 
     it.each([

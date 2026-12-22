@@ -5,7 +5,7 @@ import { formatDate, plural } from '@/features/attendance-sync/lib/format'
 import { getCurrentPayrollWeek, todayInIST, toISODate, toUtcDate } from '@/features/attendance-sync/lib/week'
 import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.types'
 import { balanceToPay } from '../lib/allocation'
-import { formatPaise, METHOD_LABELS, paymentTarget, weekLabel } from '../lib/format'
+import { formatPaise, METHOD_LABELS, paymentDetails, weekLabel } from '../lib/format'
 import { paiseToDecimal } from '../lib/money'
 import { oldestStartWeek } from '../lib/start-week'
 import {
@@ -122,7 +122,7 @@ async function findSavedBatch(tx: Tx, batch: ParsedRecordPayments): Promise<Reco
 
   // Same fields in the same order on both sides; the order of the rows doesn't matter.
   const content = (
-    head: [ISODate, string, ISODate | null, string | null],
+    head: [ISODate, string | null, ISODate | null, string | null],
     rows: Array<[string, number, string | null, string | null]>,
   ) => JSON.stringify([head, rows.sort((a, b) => (a[0] < b[0] ? -1 : 1))])
 
@@ -245,7 +245,7 @@ export async function recordPayments(input: RecordPaymentsInput): Promise<Record
     const totalPaise = rows.reduce((total, row) => total + row.amount, 0)
     const who = rows.length === 1 ? rows[0].employee.name : plural(rows.length, 'employee')
     await writeAudit(tx, 'CREATE', batch.batchId, {
-      summary: `Recorded ${formatPaise(totalPaise)} for ${who} on ${formatDate(batch.paymentDate)} (${METHOD_LABELS[batch.method]}, ${paymentTarget(batch.weekStart)})`,
+      summary: `Recorded ${formatPaise(totalPaise)} for ${who} on ${formatDate(batch.paymentDate)} (${paymentDetails(batch.method, batch.weekStart).join(', ')})`,
       batchId: batch.batchId,
       paymentDate: batch.paymentDate,
       method: batch.method,
@@ -288,9 +288,9 @@ async function voidRows(tx: Tx, rows: VoidRow[], entityId: string, reason: strin
   const payments = rows.map((row) => ({ row, amountPaise: columnToPaise(row.amount) }))
   const totalPaise = sumPaise(payments)
   const who = rows.length === 1 ? rows[0].employee.employeeName : plural(rows.length, 'employee')
-  const method = METHOD_LABELS[batch.method as PaymentMethod]
+  const method = batch.method === null ? '' : ` (${METHOD_LABELS[batch.method as PaymentMethod]})`
   await writeAudit(tx, 'VOID', entityId, {
-    summary: `Voided ${formatPaise(totalPaise)} for ${who}, paid on ${formatDate(toISODate(batch.paymentDate))} (${method}): ${reason}`,
+    summary: `Voided ${formatPaise(totalPaise)} for ${who}, paid on ${formatDate(toISODate(batch.paymentDate))}${method}: ${reason}`,
     batchId,
     reason,
     total: paiseToDecimal(totalPaise),

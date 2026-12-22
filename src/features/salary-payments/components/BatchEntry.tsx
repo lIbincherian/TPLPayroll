@@ -35,14 +35,7 @@ import {
   SECONDARY_BUTTON_CLASS,
 } from './fields'
 import { OverpaymentDialog } from './OverpaymentDialog'
-import {
-  checkPaymentHead,
-  firstInvalidHeadField,
-  NoteField,
-  PaymentHeadFields,
-  type PaymentHead,
-  type PaymentHeadErrors,
-} from './PaymentHeadFields'
+import { checkPaymentDate, NoteField, PAYMENT_DATE_ID, PaymentHeadFields, type PaymentHead } from './PaymentHeadFields'
 import { SearchBox } from './SearchBox'
 
 const ROW_GRID =
@@ -164,7 +157,7 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
   const [entries, setEntries] = useState<GridEntries>({})
   const [search, setSearch] = useState('')
   const [unticked, setUnticked] = useState<string | null>(null)
-  const [headErrors, setHeadErrors] = useState<PaymentHeadErrors>({})
+  const [dateError, setDateError] = useState<string | null>(null)
   const [showErrors, setShowErrors] = useState(false)
   const [discarding, setDiscarding] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -209,7 +202,7 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
 
   function changeHead(change: Partial<PaymentHead>) {
     setHead({ ...head, ...change })
-    setHeadErrors({})
+    setDateError(null)
     setError(null)
     if (change.weekStart === undefined) return
     const result = refill(entries, employees, defaultAmount, change.weekStart || null)
@@ -236,12 +229,11 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
   }
 
   function submit(confirmOverpayment = false) {
-    const errors = checkPaymentHead(head, trackedFrom, today)
-    setHeadErrors(errors)
-    const invalidField = firstInvalidHeadField(errors)
-    if (invalidField || !head.method) {
-      setError(Object.values(errors).join(' '))
-      if (invalidField) focusField(invalidField)
+    const invalidDate = checkPaymentDate(head.paymentDate, trackedFrom, today)
+    setDateError(invalidDate)
+    if (invalidDate) {
+      setError(invalidDate)
+      focusField(PAYMENT_DATE_ID)
       return
     }
     const ticked = listed.filter(({ employee }) => entries[employee.id])
@@ -260,7 +252,7 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
     }
     const entry: PaymentEntry = {
       paymentDate: head.paymentDate,
-      method: head.method,
+      method: head.method || null,
       weekStart,
       note: head.note,
       payments: ticked.map(({ employee }) => {
@@ -297,7 +289,7 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <PaymentHeadFields
           head={head}
-          errors={headErrors}
+          dateError={dateError}
           trackedFrom={trackedFrom}
           today={today}
           weeks={weeks}

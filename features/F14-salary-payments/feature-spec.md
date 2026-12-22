@@ -55,7 +55,7 @@ Each one is a named test in `src/features/salary-payments/__tests__/allocation.t
 
 ### Recording
 
-- A single payment is a batch of one. A batch shares its date, method, week and note; each person has an amount, and optionally a reference and "Paid to".
+- A single payment is a batch of one. A batch shares its date, week, note and an optional method (GPay, bank transfer or cash); each person has an amount, and optionally a reference and "Paid to".
 - Amounts are above 0 with at most 2 decimals. The date is between the start week's Thursday and today (IST). Nobody is in a batch twice, and a batch has at most 1,000 people.
 - A week-tied batch needs a tracked, approved week with everyone in its current revision; otherwise it is refused and the people are named.
 - **More than owed:** compared with the week's balance when tied, otherwise with everything outstanding. Nothing is saved until the user confirms.

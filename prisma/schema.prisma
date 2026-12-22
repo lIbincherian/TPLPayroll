@@ -372,12 +372,12 @@ model InvoiceSnapshot {
 //
 // Three CHECK constraints exist only in the migration SQL, because Prisma cannot express them:
 //   "SalaryPayment_amount_positive"        amount > 0
-//   "SalaryPaymentBatch_method_known"      method is GPAY, BANK_TRANSFER or CASH
+//   "SalaryPaymentBatch_method_known"      method is GPAY, BANK_TRANSFER or CASH (null passes)
 //   "SalaryPayment_void_fields_together"   voidedAt and voidReason are both null or both set
 model SalaryPaymentBatch {
   id                   String    @id // UUID made by the client, so a resubmit hits the same key
   paymentDate          DateTime // UTC midnight
-  method               String // 'GPAY' | 'BANK_TRANSFER' | 'CASH'
+  method               String? // 'GPAY' | 'BANK_TRANSFER' | 'CASH'; null = not recorded
   payrollWeekStartDate DateTime? // null = overall; else UTC midnight Thursday
   note                 String?
   createdAt            DateTime  @default(now())

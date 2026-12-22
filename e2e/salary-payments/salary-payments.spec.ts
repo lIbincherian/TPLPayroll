@@ -108,9 +108,9 @@ test('set up, batch with one changed amount, employee page, void, and money paid
     await expect(row(page, CELIN)).toContainText('Resigned')
   })
 
-  await test.step('a batch with a default amount and one changed amount', async () => {
+  await test.step('a batch without a method, with a default amount and one changed amount', async () => {
     await page.getByRole('button', { name: 'Record payments' }).click()
-    await page.getByLabel('Method').selectOption('CASH')
+    await expect(page.getByLabel('Method (optional)')).toHaveValue('')
     await page.getByLabel('Default amount (₹)').fill('2500')
     await page.getByRole('searchbox').fill('E2E-PAY')
     for (const code of [ASHA, BIJU, CELIN]) await batchRow(page, code).getByRole('checkbox').check()
@@ -157,6 +157,7 @@ test('set up, batch with one changed amount, employee page, void, and money paid
     await expect(page.getByTestId('total-outstanding')).toHaveText('₹3,000')
     const item = page.getByTestId('payment-item')
     await expect(item).toContainText('Voided: Paid to the wrong person')
+    await expect(item.getByText('Overall', { exact: true })).toBeVisible()
     await expect(item.getByTestId('payment-amount-cell')).toHaveCSS('text-decoration-line', 'line-through')
   })
 
@@ -175,10 +176,10 @@ test('set up, batch with one changed amount, employee page, void, and money paid
     await page.goto('/audit-log')
     await page.getByRole('combobox').first().selectOption({ label: 'Salary payment' })
     await expect(page.getByText(/^Payments tracked from 3 Jul/)).toBeVisible()
-    await expect(page.getByText(/^Recorded ₹10,000 for 3 employees/)).toBeVisible()
+    await expect(page.getByText(/^Recorded ₹10,000 for 3 employees on [^(]+\(Overall\)$/)).toBeVisible()
     await page.getByRole('combobox').nth(1).selectOption({ label: 'Void' })
     await expect(page.getByText(/^Recorded ₹10,000/)).toHaveCount(0)
-    await expect(page.getByText(/^Voided ₹2,500 for Biju Thomas/)).toBeVisible()
+    await expect(page.getByText(/^Voided ₹2,500 for Biju Thomas, paid on [^(]+: Paid to the wrong person$/)).toBeVisible()
   })
 })
 
@@ -196,6 +197,11 @@ test('the payment screens fit a phone without the page scrolling sideways', asyn
   await page.goto(`/payments/${ids[ASHA]}`)
   await expect(page.getByTestId('employee-payments')).toBeVisible()
   await page.getByRole('button', { name: 'Record a payment' }).click()
+  await expectNoSidewaysScroll()
+  await page.getByLabel('Amount (₹)').fill('100')
+  await page.getByLabel('Method (optional)').selectOption('GPAY')
+  await page.getByRole('button', { name: 'Save payment' }).click()
+  await expect(page.getByTestId('payment-item')).toContainText('GPay · Overall')
   await expectNoSidewaysScroll()
 })
 
