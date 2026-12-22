@@ -12,6 +12,8 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number]
 
 export const NOTE_MAX_LENGTH = 500
 export const SHORT_TEXT_MAX_LENGTH = 100
+/** Far above the workforce; it only stops a huge request from holding the payments lock. */
+export const MAX_PAYMENTS_PER_BATCH = 1000
 
 // ─── Input schemas ────────────────────────────────────────────────────────────
 
@@ -62,6 +64,7 @@ export const RecordPaymentsSchema = z.object({
       }),
     )
     .min(1, 'Choose at least one person to pay.')
+    .max(MAX_PAYMENTS_PER_BATCH, `A batch can have at most ${MAX_PAYMENTS_PER_BATCH} people.`)
     .refine(
       (payments) => new Set(payments.map((payment) => payment.employeeId)).size === payments.length,
       'An employee is in this batch twice.',
@@ -189,6 +192,7 @@ export class SalaryPaymentError extends Error {
       | 'VALIDATION_ERROR'
       | 'NOT_SET_UP'
       | 'START_WEEK_IN_FUTURE'
+      | 'START_WEEK_TOO_EARLY'
       | 'START_WEEK_LOCKED'
       | 'DATE_OUT_OF_RANGE'
       | 'EMPLOYEE_NOT_FOUND'

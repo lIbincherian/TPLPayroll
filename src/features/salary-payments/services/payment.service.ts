@@ -7,6 +7,7 @@ import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.t
 import { balanceToPay } from '../lib/allocation'
 import { formatPaise, METHOD_LABELS, paymentTarget, weekLabel } from '../lib/format'
 import { paiseToDecimal } from '../lib/money'
+import { oldestStartWeek } from '../lib/start-week'
 import {
   RecordPaymentsSchema,
   SalaryPaymentError,
@@ -20,7 +21,7 @@ import {
   type RecordPaymentsResult,
   type VoidResult,
 } from '../types/salary-payments.types'
-import { columnToPaise, loadBalances } from './balance.service'
+import { columnToPaise, earliestApprovedWeek, loadBalances } from './balance.service'
 
 const LOCK_KEY = 'salary-payments'
 const PAYMENTS_TRANSACTION_TIMEOUT_MS = 30_000
@@ -65,12 +66,13 @@ function sumPaise(rows: Array<{ amountPaise: number }>): number {
 
 // ─── Start week ───────────────────────────────────────────────────────────────
 
-/** Sets the first tracked week. It can always move earlier; later only while no payment is active. */
+/** Sets the first tracked week. It can move earlier, back to the earliest approved week; later only while no payment is active. */
 export async function setTrackingStart(input: { weekStart: ISODate }): Promise<{ changed: boolean }> {
   const { weekStart } = parse(SetTrackingStartSchema, input)
 
   return withPaymentsLock(async (tx) => {
-    if (weekStart > getCurrentPayrollWeek(todayInIST()).start) {
+    const currentWeek = getCurrentPayrollWeek(todayInIST()).start
+    if (weekStart > currentWeek) {
       throw new SalaryPaymentError('START_WEEK_IN_FUTURE', "Payments can't be tracked from a week that hasn't started.")
     }
     const settings = await tx.settings.findUnique({
@@ -79,6 +81,14 @@ export async function setTrackingStart(input: { weekStart: ISODate }): Promise<{
     })
     const previous = settings?.paymentsTrackedFromWeekStart ? toISODate(settings.paymentsTrackedFromWeekStart) : null
     if (previous === weekStart) return { changed: false }
+
+    const oldest = oldestStartWeek(await earliestApprovedWeek(tx), currentWeek, previous)
+    if (weekStart < oldest) {
+      throw new SalaryPaymentError(
+        'START_WEEK_TOO_EARLY',
+        `There is no approved payroll before ${weekLabel(oldest)}, so payments can't be tracked from an earlier week.`,
+      )
+    }
 
     if (previous !== null && weekStart > previous) {
       const active = await tx.salaryPayment.findFirst({ where: { voidedAt: null }, select: { id: true } })

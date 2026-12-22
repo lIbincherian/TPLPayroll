@@ -306,6 +306,14 @@ describe('setTrackingStart', () => {
     expect(await setTrackingStart({ weekStart: W3 })).toEqual({ changed: true })
   })
 
+  it('refuses a week before the earliest approved payroll', async () => {
+    db().trackFrom(W2)
+    await expect(setTrackingStart({ weekStart: '2026-11-26' })).rejects.toMatchObject({ code: 'START_WEEK_TOO_EARLY' })
+    await expect(setTrackingStart({ weekStart: '0001-01-04' })).rejects.toThrow()
+    expect(db().tables.audits).toHaveLength(0)
+    expect(await setTrackingStart({ weekStart: W1 })).toEqual({ changed: true })
+  })
+
   it('choosing the same week changes nothing and writes no entry', async () => {
     expect(await setTrackingStart({ weekStart: W1 })).toEqual({ changed: false })
     expect(db().tables.audits).toHaveLength(0)

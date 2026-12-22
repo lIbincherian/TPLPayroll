@@ -51,12 +51,12 @@ Each one is a named test in `src/features/salary-payments/__tests__/allocation.t
 ### Start week
 
 - Until the owner chooses the "Track payments from" week, nothing shows as owed and no payment can be recorded. Earlier weeks count as fully paid.
-- It is a Thursday no later than the current IST pay week. It can move earlier at any time, and later only while every payment is voided.
+- It is a Thursday from the earliest approved week to the current IST pay week. It can move earlier within that range at any time, and later only while every payment is voided.
 
 ### Recording
 
 - A single payment is a batch of one. A batch shares its date, method, week and note; each person has an amount, and optionally a reference and "Paid to".
-- Amounts are above 0 with at most 2 decimals. The date is between the start week's Thursday and today (IST). Nobody is in a batch twice.
+- Amounts are above 0 with at most 2 decimals. The date is between the start week's Thursday and today (IST). Nobody is in a batch twice, and a batch has at most 1,000 people.
 - A week-tied batch needs a tracked, approved week with everyone in its current revision; otherwise it is refused and the people are named.
 - **More than owed:** compared with the week's balance when tied, otherwise with everything outstanding. Nothing is saved until the user confirms.
 - **Resubmits:** the client makes the batch id once per entry. The same id with the same content is reported as already saved; with different content it is refused.

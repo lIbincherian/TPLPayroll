@@ -152,26 +152,25 @@ export async function loadBalances(db: Db, options: { employeeIds?: string[] } =
   }
 }
 
+/** The earliest week with an approved payroll; null when there is none. */
+export async function earliestApprovedWeek(db: Db): Promise<ISODate | null> {
+  const run = await db.payrollRun.findFirst({
+    where: { ...APPROVED_RUN, approvedWeekStart: { not: null } },
+    orderBy: { approvedWeekStart: 'asc' },
+    select: { payrollWeekStartDate: true },
+  })
+  return run ? toISODate(run.payrollWeekStartDate) : null
+}
+
 /** Everything the payments page and its batch grid show. */
 export async function getPaymentsOverview(): Promise<PaymentsOverview> {
   const today = todayInIST()
-  const [book, earliest] = await Promise.all([
-    loadBalances(prisma),
-    prisma.payrollRun.findFirst({
-      where: { ...APPROVED_RUN, approvedWeekStart: { not: null } },
-      orderBy: { approvedWeekStart: 'asc' },
-      select: { payrollWeekStartDate: true },
-    }),
-  ])
+  const [book, earliest] = await Promise.all([loadBalances(prisma), earliestApprovedWeek(prisma)])
 
   return {
     today,
     trackedFrom: book.trackedFrom,
-    startWeekOptions: startWeekOptions(
-      earliest ? toISODate(earliest.payrollWeekStartDate) : null,
-      getCurrentPayrollWeek(today).start,
-      book.trackedFrom,
-    ),
+    startWeekOptions: startWeekOptions(earliest, getCurrentPayrollWeek(today).start, book.trackedFrom),
     hasActivePayments: book.employees.some((employee) => employee.paidPaise > 0),
     weeks: book.weeks.map((week) => week.weekStart).reverse(),
     totals: sumTotals(book.employees),
