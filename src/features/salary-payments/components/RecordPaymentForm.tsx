@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.types'
 import { useRecordPayments } from '../hooks/useRecordPayments'
+import { balanceToPay } from '../lib/allocation'
 import { formatPaise } from '../lib/format'
 import { parsePaymentAmount } from '../lib/money'
 import { SHORT_TEXT_MAX_LENGTH } from '../types/salary-payments.types'
@@ -39,9 +40,7 @@ export function RecordPaymentForm({ employeeId, trackedFrom, today, outstandingP
     onClose()
   }
 
-  const balancePaise = head.weekStart
-    ? (weeks.find((week) => week.weekStart === head.weekStart)?.balancePaise ?? 0)
-    : outstandingPaise
+  const balancePaise = balanceToPay({ outstandingPaise, weeks }, head.weekStart || null) ?? 0
 
   function submit(confirmOverpayment = false) {
     const errors = checkPaymentHead(head, trackedFrom, today)

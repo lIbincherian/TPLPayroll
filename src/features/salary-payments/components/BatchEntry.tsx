@@ -16,7 +16,8 @@ import { plural } from '@/features/attendance-sync/lib/format'
 import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.types'
 import { StatusBadge } from '@/features/employee-management/components/StatusBadge'
 import { useRecordPayments, type PaymentEntry } from '../hooks/useRecordPayments'
-import { gridBalance, gridTotals, refill, tick, untick, type GridEntries, type GridEntry } from '../lib/batch-grid'
+import { balanceToPay } from '../lib/allocation'
+import { gridTotals, refill, tick, untick, type GridEntries, type GridEntry } from '../lib/batch-grid'
 import { formatPaise, weekLabel } from '../lib/format'
 import { parsePaymentAmount } from '../lib/money'
 import { matchesSearch } from '../lib/payment-list'
@@ -159,7 +160,7 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
 
   const weekStart = head.weekStart || null
   const listed = employees.flatMap((employee) => {
-    const balancePaise = gridBalance(employee, weekStart)
+    const balancePaise = balanceToPay(employee, weekStart)
     return balancePaise === null ? [] : [{ employee, balancePaise }]
   })
   const shown = listed.filter(({ employee }) => matchesSearch(employee, search))
@@ -167,8 +168,8 @@ export function BatchEntry({ overview, trackedFrom, onClose }: BatchEntryProps) 
   const allTicked = selectable.length > 0 && selectable.every(({ employee }) => entries[employee.id])
   const { count, totalPaise } = gridTotals(entries)
   const hiddenCount = count - shown.filter(({ employee }) => entries[employee.id]).length
-  const defaultError =
-    defaultAmount.trim() === '' ? null : ((parsed) => (parsed.ok ? null : parsed.error))(parsePaymentAmount(defaultAmount))
+  const parsedDefault = parsePaymentAmount(defaultAmount)
+  const defaultError = defaultAmount.trim() === '' || parsedDefault.ok ? null : parsedDefault.error
 
   function changeHead(change: Partial<PaymentHead>) {
     setHead({ ...head, ...change })

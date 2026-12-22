@@ -43,13 +43,26 @@ export interface EmployeeAllocation {
 }
 
 function compare(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0
+  if (a === b) return 0
+  return a < b ? -1 : 1
 }
 
 function weekStatus(owed: number, paid: number): WeekPaymentStatus {
   if (owed === 0) return 'NOTHING_DUE'
   if (paid === owed) return 'PAID'
   return paid > 0 ? 'PART_PAID' : 'UNPAID'
+}
+
+/**
+ * What a payment is compared with: the tied week's balance, or everything outstanding when it is overall. null when
+ * the employee has no pay for that week.
+ */
+export function balanceToPay(
+  employee: { outstandingPaise: number; weeks: Array<Pick<WeekAllocation, 'weekStart' | 'balancePaise'>> },
+  weekStart: ISODate | null,
+): number | null {
+  if (weekStart === null) return employee.outstandingPaise
+  return employee.weeks.find((week) => week.weekStart === weekStart)?.balancePaise ?? null
 }
 
 /**

@@ -4,6 +4,7 @@ import prisma from '@/lib/prisma'
 import { formatDate, plural } from '@/features/attendance-sync/lib/format'
 import { getCurrentPayrollWeek, todayInIST, toISODate, toUtcDate } from '@/features/attendance-sync/lib/week'
 import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.types'
+import { balanceToPay } from '../lib/allocation'
 import { formatPaise, METHOD_LABELS, paymentTarget, weekLabel } from '../lib/format'
 import { paiseToDecimal } from '../lib/money'
 import {
@@ -12,7 +13,6 @@ import {
   SetTrackingStartSchema,
   VoidBatchSchema,
   VoidPaymentSchema,
-  type EmployeeBalance,
   type Overpayment,
   type ParsedRecordPayments,
   type PaymentMethod,
@@ -143,12 +143,6 @@ async function findSavedBatch(tx: Tx, batch: ParsedRecordPayments): Promise<Reco
   }
 }
 
-/** The balance a payment is compared with: the tied week's, or everything outstanding. */
-function comparedBalance(employee: EmployeeBalance, weekStart: ISODate | null): number {
-  if (weekStart === null) return employee.outstandingPaise
-  return employee.weeks.find((week) => week.weekStart === weekStart)?.balancePaise ?? 0
-}
-
 /**
  * Saves a batch of payments; a single payment is a batch of one. A resubmit of a saved batch reports it as saved
  * and writes nothing. Paying anyone more than their balance saves nothing until the request is confirmed.
@@ -192,7 +186,7 @@ export async function recordPayments(input: RecordPaymentsInput): Promise<Record
       if (!book.weeks.some((week) => week.weekStart === weekStart)) {
         throw new SalaryPaymentError('WEEK_NOT_APPROVED', `Payroll for ${weekLabel(weekStart)} isn't approved.`)
       }
-      const missing = rows.filter((row) => !row.employee.weeks.some((week) => week.weekStart === weekStart))
+      const missing = rows.filter((row) => balanceToPay(row.employee, weekStart) === null)
       if (missing.length > 0) {
         const names = missing.map((row) => `${row.employee.name} (${row.employee.employeeCode})`).join(', ')
         throw new SalaryPaymentError('EMPLOYEE_NOT_IN_WEEK', `Not in the payroll for ${weekLabel(weekStart)}: ${names}.`)
@@ -201,7 +195,7 @@ export async function recordPayments(input: RecordPaymentsInput): Promise<Record
 
     if (!batch.confirmOverpayment) {
       const overpayments = rows.flatMap((row): Overpayment[] => {
-        const balancePaise = comparedBalance(row.employee, batch.weekStart)
+        const balancePaise = balanceToPay(row.employee, batch.weekStart) ?? 0
         if (row.amount <= balancePaise) return []
         return [
           {

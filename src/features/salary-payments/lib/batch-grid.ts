@@ -1,5 +1,6 @@
 import type { ISODate } from '@/features/attendance-sync/types/attendance-sync.types'
 import type { PaymentListEmployee } from '../types/salary-payments.types'
+import { balanceToPay } from './allocation'
 import { decimalToPaise, paiseToInput, parsePaymentAmount } from './money'
 
 // What the batch grid puts in the amount boxes. Pure, so the rules are tested without the screen.
@@ -14,12 +15,6 @@ export interface GridEntry {
 
 /** The ticked people, by employee id. */
 export type GridEntries = Record<string, GridEntry>
-
-/** What the payment is compared with: the chosen week's balance, or everything outstanding. null = not in the week. */
-export function gridBalance(employee: PaymentListEmployee, weekStart: ISODate | null): number | null {
-  if (weekStart === null) return employee.outstandingPaise
-  return employee.weeks.find((week) => week.weekStart === weekStart)?.balancePaise ?? null
-}
 
 /** min(default, balance). No default fills the balance; no balance, or a default that isn't an amount, fills nothing. */
 export function suggestedAmount(defaultAmount: string, balancePaise: number): string {
@@ -61,7 +56,7 @@ export function refill(
   for (const employee of employees) {
     const entry = entries[employee.id]
     if (!entry) continue
-    const balance = gridBalance(employee, weekStart)
+    const balance = balanceToPay(employee, weekStart)
     if (balance === null) removed.push(employee)
     else next[employee.id] = entry.edited ? entry : { ...entry, amount: suggestedAmount(defaultAmount, balance) }
   }

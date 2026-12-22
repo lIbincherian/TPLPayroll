@@ -155,12 +155,14 @@ export async function loadBalances(db: Db, options: { employeeIds?: string[] } =
 /** Everything the payments page and its batch grid show. */
 export async function getPaymentsOverview(): Promise<PaymentsOverview> {
   const today = todayInIST()
-  const book = await loadBalances(prisma)
-  const earliest = await prisma.payrollRun.findFirst({
-    where: { ...APPROVED_RUN, approvedWeekStart: { not: null } },
-    orderBy: { approvedWeekStart: 'asc' },
-    select: { payrollWeekStartDate: true },
-  })
+  const [book, earliest] = await Promise.all([
+    loadBalances(prisma),
+    prisma.payrollRun.findFirst({
+      where: { ...APPROVED_RUN, approvedWeekStart: { not: null } },
+      orderBy: { approvedWeekStart: 'asc' },
+      select: { payrollWeekStartDate: true },
+    }),
+  ])
 
   return {
     today,

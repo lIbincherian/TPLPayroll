@@ -59,6 +59,7 @@ export function VoidPaymentDialog({ payment, onClose }: VoidPaymentDialogProps) 
     }
   }
 
+  const confirmLabel = wholeBatch ? `Void ${plural(count, 'payment')}` : 'Void payment'
   const choices = [
     { value: false, title: 'This payment only', detail: formatPaise(payment.amountPaise) },
     { value: true, title: 'The whole batch', detail: `${plural(count, 'person', 'people')}, ${formatPaise(totalPaise)}` },
@@ -129,7 +130,7 @@ export function VoidPaymentDialog({ payment, onClose }: VoidPaymentDialogProps) 
               disabled={pending}
               className="h-10 rounded-xl bg-rose-600 px-4 text-white hover:bg-rose-700 sm:h-9"
             >
-              {pending ? 'Voiding…' : wholeBatch ? `Void ${plural(count, 'payment')}` : 'Void payment'}
+              {pending ? 'Voiding…' : confirmLabel}
             </Button>
           </AlertDialogFooter>
         </form>

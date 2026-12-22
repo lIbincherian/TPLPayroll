@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { gridBalance, gridTotals, refill, suggestedAmount, tick, untick, type GridEntries } from '../lib/batch-grid'
+import { balanceToPay } from '../lib/allocation'
+import { gridTotals, refill, suggestedAmount, tick, untick, type GridEntries } from '../lib/batch-grid'
 import { listEmployee, W1, W2 } from './support/fixtures'
 
 const anita = listEmployee({
@@ -34,11 +35,11 @@ describe('suggestedAmount', () => {
   })
 })
 
-describe('gridBalance', () => {
+describe('balanceToPay', () => {
   it('is the outstanding total overall, the week balance for a week, and null outside the week', () => {
-    expect(gridBalance(anita, null)).toBe(350000)
-    expect(gridBalance(anita, W2)).toBe(250000)
-    expect(gridBalance(bala, W2)).toBeNull()
+    expect(balanceToPay(anita, null)).toBe(350000)
+    expect(balanceToPay(anita, W2)).toBe(250000)
+    expect(balanceToPay(bala, W2)).toBeNull()
   })
 })
 
