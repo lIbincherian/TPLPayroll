@@ -1,4 +1,4 @@
-import { getCurrentPayrollWeek, todayInIST, toUtcDate } from '@/features/attendance-sync/lib/week'
+import { getCurrentPayrollWeek, todayInIST, toISODate, toUtcDate } from '@/features/attendance-sync/lib/week'
 
 // The first wage-history row of a new employee (onboarding or import) starts on this date, so
 // payroll for earlier weeks finds a wage. Stored dates are UTC midnight.
@@ -32,7 +32,8 @@ export function isWageEffectiveTooFarAhead(date: Date, now: Date = new Date()): 
 // ─── Changing the wage of an existing employee ────────────────────────────────
 
 export const WAGE_DATE_REQUIRED = 'Enter the date the new wage applies from. It must be after the current wage started.'
-export const WAGE_DATE_NOT_AFTER_CURRENT = 'Wage effective date must be after the date the current wage started.'
+export const WAGE_DATE_NOT_AFTER_CURRENT =
+  'The current wage starts in a later pay week. Pick a date in that week or after it.'
 export const WAGE_DATE_IN_APPROVED_WEEK =
   'Payroll is already approved up to this date. Pick a later date, or use a payroll correction for the approved week.'
 
@@ -57,29 +58,73 @@ export function firstUnapprovedWeekStart(latestApprovedWeekStart: Date | null, n
   return toUtcDate(getCurrentPayrollWeek(todayInIST(now)).start)
 }
 
-/** The date a wage change applies from when none is given; null when the current wage starts on or after it. */
-export function defaultWageChangeDate({ currentFrom, latestApprovedWeekStart, now }: WageChangeContext): Date | null {
-  const date = firstUnapprovedWeekStart(latestApprovedWeekStart, now)
-  return currentFrom && toUtcMidnight(currentFrom) >= date ? null : date
+/**
+ * The Thursday that starts the Thu–Wed pay week a date falls in, at UTC midnight. A wage change applies from here,
+ * the start of the payroll it becomes part of.
+ */
+export function payWeekStartOf(date: Date): Date {
+  return toUtcDate(getCurrentPayrollWeek(toISODate(toUtcMidnight(date))).start)
 }
 
-/** The date a wage change applies from, at UTC midnight, or the reason it is refused. */
-export function resolveWageChangeDate(
-  explicit: Date | null | undefined,
-  context: WageChangeContext,
-): { ok: true; date: Date } | { ok: false; error: string } {
-  if (!explicit) {
-    const date = defaultWageChangeDate(context)
-    return date ? { ok: true, date } : { ok: false, error: WAGE_DATE_REQUIRED }
-  }
+const SNAP_LABEL = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' })
+
+/** "Applies from Thu 17 Dec" for a 'YYYY-MM-DD' form value; null when the value is not a date. */
+export function wageAppliesFromLabel(value: string | null | undefined): string | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const date = new Date(`${value}T00:00:00Z`)
+  if (Number.isNaN(date.getTime())) return null
+  return `Applies from ${SNAP_LABEL.format(payWeekStartOf(date)).replace(',', '')}`
+}
+
+export type WageChangeDate =
+  | {
+      ok: true
+      /** The Thursday the new wage applies from. */
+      date: Date
+      /**
+       * The current wage row already starts in this pay week (an earlier change this week, or a first wage that starts
+       * on a mid-week joining date): its amount is replaced instead of closing it and adding a row.
+       */
+      replacesCurrent: boolean
+    }
+  | { ok: false; error: string }
+
+/** Whether a change from `date` (a Thursday) adds a row after the current one, replaces it, or comes before it. */
+function placeAfterCurrent(date: Date, currentFrom: Date | null): 'new' | 'replace' | 'before' {
+  if (!currentFrom) return 'new'
+  const current = toUtcMidnight(currentFrom)
+  if (current < date) return 'new'
+  return current < addUtcDays(date, 7) ? 'replace' : 'before'
+}
+
+/** The date a wage change applies from when none is given; null when the current wage starts in a later week. */
+export function defaultWageChangeDate({ currentFrom, latestApprovedWeekStart, now }: WageChangeContext): Date | null {
+  const date = firstUnapprovedWeekStart(latestApprovedWeekStart, now)
+  return placeAfterCurrent(date, currentFrom) === 'before' ? null : date
+}
+
+/**
+ * The date a wage change applies from, or the reason it is refused. Any day of a Thu–Wed pay week snaps to that
+ * week's Thursday, because payroll pays one wage for the whole week.
+ */
+export function resolveWageChangeDate(explicit: Date | null | undefined, context: WageChangeContext): WageChangeDate {
   const { currentFrom, latestApprovedWeekStart, now } = context
-  const date = toUtcMidnight(explicit)
-  if (isWageEffectiveTooFarAhead(date, now)) return { ok: false, error: WAGE_EFFECTIVE_TOO_FAR_AHEAD }
+  let date: Date
+  if (!explicit) {
+    date = firstUnapprovedWeekStart(latestApprovedWeekStart, now)
+    const place = placeAfterCurrent(date, currentFrom)
+    if (place === 'before') return { ok: false, error: WAGE_DATE_REQUIRED }
+    return { ok: true, date, replacesCurrent: place === 'replace' }
+  }
+  const picked = toUtcMidnight(explicit)
+  if (isWageEffectiveTooFarAhead(picked, now)) return { ok: false, error: WAGE_EFFECTIVE_TOO_FAR_AHEAD }
+  date = payWeekStartOf(picked)
   if (latestApprovedWeekStart && date < addUtcDays(latestApprovedWeekStart, 7)) {
     return { ok: false, error: WAGE_DATE_IN_APPROVED_WEEK }
   }
-  if (currentFrom && date <= toUtcMidnight(currentFrom)) return { ok: false, error: WAGE_DATE_NOT_AFTER_CURRENT }
-  return { ok: true, date }
+  const place = placeAfterCurrent(date, currentFrom)
+  if (place === 'before') return { ok: false, error: WAGE_DATE_NOT_AFTER_CURRENT }
+  return { ok: true, date, replacesCurrent: place === 'replace' }
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   CalendarCheck,
   CurrencyInr,
   Scales,
+  HandCoins,
   ClockCounterClockwise,
   GearSix,
   ListChecks,
@@ -22,12 +23,17 @@ const NAV_ITEMS = [
   { label: 'Attendance', href: '/attendance', icon: <CalendarCheck size={20} weight="regular" /> },
   { label: 'Payroll', href: '/payroll', icon: <CurrencyInr size={20} weight="regular" /> },
   { label: 'Adjustments', href: '/adjustments', icon: <Scales size={20} weight="regular" /> },
+  { label: 'Payments', href: '/payments', icon: <HandCoins size={20} weight="regular" /> },
   { label: 'History', href: '/history', icon: <ClockCounterClockwise size={20} weight="regular" /> },
   { label: 'Settings', href: '/settings', icon: <GearSix size={20} weight="regular" /> },
   { label: 'Audit Log', href: '/audit-log', icon: <ListChecks size={20} weight="regular" /> },
 ]
 
-export function MobileNav() {
+interface MobileNavProps {
+  showPayments: boolean
+}
+
+export function MobileNav({ showPayments }: MobileNavProps) {
   const [open, setOpen] = useState(false)
   const pathname = usePathname()
 
@@ -75,7 +81,7 @@ export function MobileNav() {
         </div>
 
         <nav className="flex flex-col gap-1">
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.filter((item) => showPayments || item.href !== '/payments').map((item) => {
             const isActive = pathname === item.href
             return (
               <Link

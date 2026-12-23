@@ -19,6 +19,7 @@ import {
 import { computeHourlyRate } from '@/features/employee-management/utils/wage'
 import {
   isWageEffectiveTooFarAhead,
+  wageAppliesFromLabel,
   WAGE_DATE_REQUIRED,
   WAGE_EFFECTIVE_TOO_FAR_AHEAD,
 } from '@/features/employee-management/lib/wage-effective-from'
@@ -245,6 +246,8 @@ export function EmployeeForm({
   const dateOfJoining = watch('dateOfJoining')
   // Non-blocking: both are yyyy-mm-dd strings, so they compare as dates.
   const wageStartsBeforeJoining = !!wageEffectiveFrom && !!dateOfJoining && wageEffectiveFrom < dateOfJoining
+  // A wage change applies from the Thursday that starts the pay week of the chosen date (blank: the prefilled one).
+  const wageAppliesFrom = isEdit ? wageAppliesFromLabel(wageEffectiveFrom || defaultWageEffectiveFrom) : null
 
   async function onSubmit(data: FormValues) {
     setServerError(null)
@@ -545,7 +548,9 @@ export function EmployeeForm({
                 required={wageChanged && !defaultWageEffectiveFrom}
                 hint={
                   isEdit
-                    ? 'Applies to the whole payroll week containing this date.'
+                    ? wageAppliesFrom
+                      ? `${wageAppliesFrom}, the start of that pay week.`
+                      : 'Applies from the Thursday that starts the pay week of this date.'
                     : 'Leave blank to use the date of joining, or the 1st of this month.'
                 }
               >

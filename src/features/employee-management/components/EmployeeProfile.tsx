@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react'
 import Link from 'next/link'
-import { ArrowLeft, PencilSimple, ClockCounterClockwise, ArrowSquareOut } from '@phosphor-icons/react/dist/ssr'
+import { ArrowLeft, PencilSimple, ClockCounterClockwise, HandCoins, ArrowSquareOut } from '@phosphor-icons/react/dist/ssr'
 import { StatusBadge } from './StatusBadge'
 import { WageHistoryTable } from './WageHistoryTable'
 import { DeactivateDialog } from './DeactivateDialog'
@@ -131,6 +131,8 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 interface EmployeeProfileProps {
   employee: EmployeeRecord
   wageHistory: WageHistoryEntry[]
+  /** False while salary payments are turned off in Settings. */
+  showPayments: boolean
 }
 
 // ─── Compute status ───────────────────────────────────────────────────────────
@@ -143,7 +145,7 @@ function computeStatus(employee: { isActive: boolean; dateOfResignation: Date | 
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export function EmployeeProfile({ employee, wageHistory }: EmployeeProfileProps) {
+export function EmployeeProfile({ employee, wageHistory, showPayments }: EmployeeProfileProps) {
   const status = computeStatus(employee)
   const currentWage = wageHistory[0]
   const sections = profileSections(employee)
@@ -172,7 +174,16 @@ export function EmployeeProfile({ employee, wageHistory }: EmployeeProfileProps)
         </div>
 
         {/* Actions */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {showPayments && (
+            <Link
+              href={`/payments/${employee.id}`}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-zinc-700 bg-white border border-zinc-200/60 rounded-xl hover:bg-zinc-50 transition-[background-color,transform] duration-150 ease-out active:scale-[0.98]"
+            >
+              <HandCoins size={15} />
+              Payments
+            </Link>
+          )}
           <Link
             href={`/history?search=${employee.employeeId}`}
             className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-zinc-700 bg-white border border-zinc-200/60 rounded-xl hover:bg-zinc-50 transition-[background-color,transform] duration-150 ease-out active:scale-[0.98]"

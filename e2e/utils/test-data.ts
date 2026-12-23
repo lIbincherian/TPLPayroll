@@ -49,6 +49,9 @@ export const NAMESPACE_DELETES: string[] = [
   `DELETE FROM "AttendanceUpload" WHERE ${inWeekZone('"payrollWeekStartDate"')}`,
   `DELETE FROM "EmployeeWageHistory" WHERE ${TEST_EMPLOYEE}`,
   `DELETE FROM "EmployeeDocument" WHERE ${TEST_EMPLOYEE}`,
+  // Payments first, then the batches that have none left
+  `DELETE FROM "SalaryPayment" WHERE ${TEST_EMPLOYEE}`,
+  `DELETE FROM "SalaryPaymentBatch" WHERE id NOT IN (SELECT "batchId" FROM "SalaryPayment")`,
   `DELETE FROM "Employee" WHERE "employeeId" LIKE '${TEST_EMPLOYEE_PREFIX}%'`,
 ]
 

@@ -65,18 +65,18 @@ test.describe('E02: Sorting, Filtering, and Pagination E2E Tests', () => {
     // Default is sorting by Name ascending. Verify alphabetical names.
     // Top names: Amit Sharma, Bala Krishnan, Chitra Nair, Deepak Sen, ...
     const rows = page.locator('tbody tr')
-    await expect(rows.nth(0).locator('td').nth(2)).toHaveText('Amit Sharma')
-    await expect(rows.nth(1).locator('td').nth(2)).toHaveText('Bala Krishnan')
+    await expect(rows.nth(0).locator('td').nth(3)).toHaveText('Amit Sharma')
+    await expect(rows.nth(1).locator('td').nth(3)).toHaveText('Bala Krishnan')
 
     // Click "Name" column header to toggle sorting to descending
-    const nameHeader = page.locator('button:has-text("Name")')
+    const nameHeader = page.getByRole('button', { name: 'Employee Name', exact: true })
     await nameHeader.click()
     await page.waitForTimeout(500) // wait for transition/debounce
 
     // Verify alphabetical names descending.
     // Alphabetically: Lata Mangesh, Kiran Rao, Jatin Shah, Indira Devi, ...
-    await expect(rows.nth(0).locator('td').nth(2)).toHaveText('Lata Mangesh')
-    await expect(rows.nth(1).locator('td').nth(2)).toHaveText('Kiran Rao')
+    await expect(rows.nth(0).locator('td').nth(3)).toHaveText('Lata Mangesh')
+    await expect(rows.nth(1).locator('td').nth(3)).toHaveText('Kiran Rao')
     
     // Verify carets
     await expect(nameHeader.locator('svg')).toBeVisible()
@@ -84,21 +84,21 @@ test.describe('E02: Sorting, Filtering, and Pagination E2E Tests', () => {
 
   test('E2E-02.2: Column sorting by ID ascending/descending', async ({ page }) => {
     // Click ID column header to sort by ID ascending
-    const idHeader = page.locator('button:has-text("ID")')
+    const idHeader = page.getByRole('button', { name: 'Employee ID', exact: true })
     await idHeader.click()
     await page.waitForTimeout(500)
 
     const rows = page.locator('tbody tr')
-    await expect(rows.nth(0).locator('td').nth(1)).toHaveText('E2E-DIR-9001')
-    await expect(rows.nth(1).locator('td').nth(1)).toHaveText('E2E-DIR-9002')
+    await expect(rows.nth(0).locator('td').nth(2)).toHaveText('E2E-DIR-9001')
+    await expect(rows.nth(1).locator('td').nth(2)).toHaveText('E2E-DIR-9002')
 
     // Click ID column header again to sort by ID descending
     await idHeader.click()
     await page.waitForTimeout(500)
 
     // With 12 seeded employees, E2E-DIR-9012 is top, then E2E-DIR-9011, etc.
-    await expect(rows.nth(0).locator('td').nth(1)).toHaveText('E2E-DIR-9012')
-    await expect(rows.nth(1).locator('td').nth(1)).toHaveText('E2E-DIR-9011')
+    await expect(rows.nth(0).locator('td').nth(2)).toHaveText('E2E-DIR-9012')
+    await expect(rows.nth(1).locator('td').nth(2)).toHaveText('E2E-DIR-9011')
   })
 
   test('E2E-02.3: Sorting resets page to 1 and clears selections', async ({ page }) => {
@@ -108,7 +108,7 @@ test.describe('E02: Sorting, Filtering, and Pagination E2E Tests', () => {
     await expect(firstCheckbox).toBeChecked()
 
     // Sort by ID
-    const idHeader = page.locator('button:has-text("ID")')
+    const idHeader = page.getByRole('button', { name: 'Employee ID', exact: true })
     await idHeader.click()
     await page.waitForTimeout(500)
 
@@ -116,7 +116,7 @@ test.describe('E02: Sorting, Filtering, and Pagination E2E Tests', () => {
     await expect(firstCheckbox).not.toBeChecked()
 
     // Navigate to page 2 first
-    const page2Button = page.locator('button:has-text("2")')
+    const page2Button = page.getByRole('button', { name: '2', exact: true })
     await page2Button.click()
     await page.waitForTimeout(500)
     
@@ -124,7 +124,7 @@ test.describe('E02: Sorting, Filtering, and Pagination E2E Tests', () => {
     await expect(page.locator('text=Showing 11–12 of 12')).toBeVisible()
 
     // Click Name to sort
-    const nameHeader = page.locator('button:has-text("Name")')
+    const nameHeader = page.getByRole('button', { name: 'Employee Name', exact: true })
     await nameHeader.click()
     await page.waitForTimeout(500)
 
@@ -145,8 +145,8 @@ test.describe('E02: Sorting, Filtering, and Pagination E2E Tests', () => {
     await expect(page.locator('text=Showing 1–2 of 2')).toBeVisible()
     const rows = page.locator('tbody tr')
     await expect(rows).toHaveCount(2)
-    await expect(rows.nth(0).locator('td').nth(2)).toHaveText('Amit Sharma')
-    await expect(rows.nth(1).locator('td').nth(2)).toHaveText('Hari Prasad')
+    await expect(rows.nth(0).locator('td').nth(3)).toHaveText('Amit Sharma')
+    await expect(rows.nth(1).locator('td').nth(3)).toHaveText('Hari Prasad')
   })
 
   test('E2E-02.5: Filters by Site', async ({ page }) => {
@@ -176,12 +176,12 @@ test.describe('E02: Sorting, Filtering, and Pagination E2E Tests', () => {
     await expect(page.locator('text=Showing 1–1 of 1')).toBeVisible()
     const rows = page.locator('tbody tr')
     await expect(rows).toHaveCount(1)
-    await expect(rows.nth(0).locator('td').nth(2)).toHaveText('Esha Gupta')
+    await expect(rows.nth(0).locator('td').nth(3)).toHaveText('Esha Gupta')
   })
 
   test('E2E-02.7: Filters reset page to 1', async ({ page }) => {
     // Navigate to page 2 first
-    const page2Button = page.locator('button:has-text("2")')
+    const page2Button = page.getByRole('button', { name: '2', exact: true })
     await page2Button.click()
 
     await expect(page.locator('text=Showing 11–12 of 12')).toBeVisible({ timeout: 5000 })
@@ -197,8 +197,8 @@ test.describe('E02: Sorting, Filtering, and Pagination E2E Tests', () => {
   // ─── Dynamic Pagination ───────────────────────────────────────────────────
   test('E2E-02.8: Pagination controls and sliding window page range', async ({ page }) => {
     // Total count is 12 (shows Page 1 and Page 2 buttons)
-    const page1Button = page.locator('button:has-text("1")')
-    const page2Button = page.locator('button:has-text("2")')
+    const page1Button = page.getByRole('button', { name: '1', exact: true })
+    const page2Button = page.getByRole('button', { name: '2', exact: true })
     await expect(page1Button).toBeVisible()
     await expect(page2Button).toBeVisible()
 

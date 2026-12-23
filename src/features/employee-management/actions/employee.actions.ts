@@ -3,6 +3,7 @@
 import {
   createEmployee,
   getEmployeeList,
+  getEmployeeGrid,
   getEmployeeById,
   getEmployeeWageHistory,
   updateEmployee,
@@ -20,6 +21,8 @@ import {
   type BulkHourlyRateUpdateInput,
   type BulkOperationResult,
   type EmployeeListOptions,
+  type EmployeeGridOptions,
+  type EmployeeGridRow,
   type PaginatedEmployeeList,
   type EmployeeRecord,
   type WageHistoryEntry,
@@ -82,6 +85,18 @@ export async function getEmployeeListAction(
   try {
     const list = await getEmployeeList(options)
     return ok(list)
+  } catch (e) {
+    return handleError(e)
+  }
+}
+
+// ─── getEmployeeGridAction ────────────────────────────────────────────────────
+
+export async function getEmployeeGridAction(
+  options: EmployeeGridOptions
+): Promise<ActionResult<EmployeeGridRow[]>> {
+  try {
+    return ok(await getEmployeeGrid(options))
   } catch (e) {
     return handleError(e)
   }
