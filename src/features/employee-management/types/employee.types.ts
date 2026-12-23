@@ -113,6 +113,50 @@ export interface EmployeeListItem {
   status: EmployeeStatus
 }
 
+/** Filters the Employees screen sends; sorting, column filters and paging happen in the browser. */
+export interface EmployeeGridOptions {
+  search?: string
+  status?: EmployeeStatus | 'ALL'
+  designation?: string
+  site?: string
+}
+
+/**
+ * One row of the spreadsheet-style list view and the tile view. Only fields shown in lists: ID numbers, documents
+ * and the home address stay on the profile page (F13).
+ */
+export interface EmployeeGridRow extends EmployeeListItem {
+  serialNumber: string | null
+  /** The daily wage in effect today; null when the employee has none yet. */
+  dailyWage: number | null
+  dateOfJoining: Date | null
+  dateOfBirth: Date | null
+  phone: string | null
+  whatsappNumber: string | null
+  gPay: string | null
+  gPayName: string | null
+  gPayRelation: string | null
+  bankAccount: string | null
+  bankName: string | null
+  bankHolderName: string | null
+  bankHolderRelation: string | null
+  ifscCode: string | null
+  roomNumber: string | null
+  emergencyContactName: string | null
+  emergencyContactNumber: string | null
+  emergencyContactRelation: string | null
+  remarks: string | null
+  bloodGroup: string | null
+  height: string | null
+  homeState: string | null
+  language: string | null
+  relativesOnSite: string | null
+  otherSkills: string | null
+  distinctiveFeatures: string | null
+  /** A Google Drive link to the photo; the tile view links to it. */
+  photoUrl: string | null
+}
+
 export interface PaginatedEmployeeList {
   employees: EmployeeListItem[]
   totalCount: number
