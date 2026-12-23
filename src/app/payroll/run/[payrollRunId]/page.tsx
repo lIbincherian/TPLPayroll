@@ -9,6 +9,7 @@ import {
   getRevisionHistory,
 } from '@/features/payroll-correction/services/correction.service'
 import { beginPayrollCorrectionAction } from '@/features/payroll-correction/actions/correction.actions'
+import { RunSummarySection } from '@/features/salary-payments/components/RunSummarySection'
 import { AppShell } from '@/components/layout/AppShell'
 import { formatNetPay } from '@/features/payroll-generation/lib/format-net-pay'
 
@@ -185,46 +186,18 @@ export default async function PayrollRunPage({ params }: Props) {
 
         {/* ── Payroll Summary table ────────────────────────────────────── */}
         <section className="border-t border-zinc-200/60 pt-8 mt-8">
-          <p className="text-sm font-medium text-zinc-900 mb-4">Current Payroll Summary</p>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs font-mono tabular-nums">
-              <thead>
-                <tr className="border-b border-zinc-200">
-                  {['ID', 'Employee', 'GPay', 'Bank', 'Net Pay'].map(
-                    (h) => (
-                      <th
-                        key={h}
-                        className="pb-2 pr-4 text-left text-xs font-medium uppercase tracking-wider text-zinc-400 last:text-right"
-                      >
-                        {h}
-                      </th>
-                    ),
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100">
-                {currentEmployees.map((re) => (
-                  <tr key={re.id} className="hover:bg-zinc-50/50">
-                    <td className="py-2 pr-4 text-zinc-700">{re.employee.employeeId}</td>
-                    <td className="py-2 pr-4 font-sans text-zinc-900">{re.employee.employeeName}</td>
-                    <td className="py-2 pr-4 text-zinc-500">{re.employee.gPay ?? '—'}</td>
-                    <td className="py-2 pr-4 text-zinc-500">{re.employee.bankAccount ?? '—'}</td>
-                    <td className="py-2 text-right font-semibold text-zinc-900">₹{formatNetPay(Number(re.netPayable))}</td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr className="border-t border-zinc-200">
-                  <td colSpan={4} className="py-2 pr-4 text-xs font-medium uppercase tracking-wider text-zinc-400">
-                    Totals
-                  </td>
-                  <td className="py-2 text-right font-bold text-zinc-900">
-                    ₹{formatNetPay(displayTotals.totalNetPayable)}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
+          <RunSummarySection
+            weekStart={attendanceWeekId}
+            employees={currentEmployees.map((re) => ({
+              id: re.employeeId,
+              employeeCode: re.employee.employeeId,
+              name: re.employee.employeeName,
+              gPay: re.employee.gPay,
+              bankAccount: re.employee.bankAccount,
+              netPayable: Number(re.netPayable),
+            }))}
+            totalNetPayable={displayTotals.totalNetPayable}
+          />
         </section>
 
         {/* ── Back link ────────────────────────────────────────────────── */}

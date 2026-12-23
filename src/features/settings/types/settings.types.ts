@@ -23,6 +23,8 @@ export interface AppSettings {
   employeeSheetSyncEnabled: boolean
   /** ISO time of the first successful manual Apply, which unlocks the nightly sync; null until then. */
   employeeSheetSyncFirstAppliedAt: string | null
+  /** F14: off hides salary payments and refuses new entries. Changed by setSalaryPaymentsEnabled, never by updateSettings. */
+  salaryPaymentsEnabled: boolean
 }
 
 export class SettingsServiceError extends Error {

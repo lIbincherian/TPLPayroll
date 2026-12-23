@@ -39,7 +39,7 @@ function make(over: Partial<EmployeeRecord> = {}): EmployeeRecord {
 
 describe('EmployeeProfile sheet sections', () => {
   it('shows no sheet sections when every new field is empty', () => {
-    render(<EmployeeProfile employee={make()} wageHistory={[]} />)
+    render(<EmployeeProfile employee={make()} wageHistory={[]} showPayments />)
     expect(screen.queryByTestId('employee-sheet-sections')).not.toBeInTheDocument()
   })
 
@@ -48,6 +48,7 @@ describe('EmployeeProfile sheet sections', () => {
       <EmployeeProfile
         employee={make({ panNumber: 'ABCDE1234F', bankName: 'HDFC', ifscCode: 'HDFC0001234', homeState: 'Kerala' })}
         wageHistory={[]}
+        showPayments
       />,
     )
     const box = screen.getByTestId('employee-sheet-sections')
@@ -61,7 +62,7 @@ describe('EmployeeProfile sheet sections', () => {
   })
 
   it('https Drive links open in a new tab with noopener noreferrer', () => {
-    render(<EmployeeProfile employee={make({ photoUrl: 'https://drive.google.com/file/d/abc/view' })} wageHistory={[]} />)
+    render(<EmployeeProfile employee={make({ photoUrl: 'https://drive.google.com/file/d/abc/view' })} wageHistory={[]} showPayments />)
     const link = screen.getByRole('link', { name: /open in drive/i })
     expect(link).toHaveAttribute('href', 'https://drive.google.com/file/d/abc/view')
     expect(link).toHaveAttribute('target', '_blank')
@@ -72,10 +73,23 @@ describe('EmployeeProfile sheet sections', () => {
   it.each(['javascript:alert(1)', 'http://drive.google.com/x', 'data:text/html,<script>1</script>', 'ftp://x/y', 'drive.google.com/x'])(
     'never links %s; it is plain text',
     (url) => {
-      render(<EmployeeProfile employee={make({ photoUrl: url })} wageHistory={[]} />)
+      render(<EmployeeProfile employee={make({ photoUrl: url })} wageHistory={[]} showPayments />)
       expect(screen.queryByRole('link', { name: /open in drive/i })).not.toBeInTheDocument()
       expect(screen.getByText(url)).toBeInTheDocument()
       expect(document.querySelector(`a[href="${url}"]`)).toBeNull()
     },
   )
+})
+
+describe('EmployeeProfile payments link', () => {
+  it('links to the employee payments while payments are on', () => {
+    render(<EmployeeProfile employee={make()} wageHistory={[]} showPayments />)
+    expect(screen.getByRole('link', { name: 'Payments' })).toHaveAttribute('href', '/payments/e1')
+  })
+
+  it('has no payments link while payments are off, and keeps the others', () => {
+    render(<EmployeeProfile employee={make()} wageHistory={[]} showPayments={false} />)
+    expect(screen.queryByRole('link', { name: 'Payments' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Payroll History' })).toBeInTheDocument()
+  })
 })
